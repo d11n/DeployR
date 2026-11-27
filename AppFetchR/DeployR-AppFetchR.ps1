@@ -444,13 +444,25 @@ function Get-WinGetState {
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
-$manualWinGetFix = (
-    "Manual fix:`r`n" +
-    "- Windows 10/11 (as the affected user):`r`n" +
+# Windows Server needs a different fix than Windows 10/11 (no Microsoft Store to license App Installer)
+$os = try { Get-CimInstance Win32_OperatingSystem -ErrorAction Stop } catch { $null }
+$isServer = $os -and $os.ProductType -ne 1
+$osName = if ($os) { "$($os.Caption) (build $($os.BuildNumber))" } else { 'Windows' }
+$serverFix = (
+    "Windows Server ($osName) has no Microsoft Store, so App Installer must be provisioned with its licence.`r`n" +
+    "As administrator, download from github.com/microsoft/winget-cli/releases (latest):`r`n" +
+    "  - Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle`r`n" +
+    "  - <id>_License1.xml`r`n" +
+    "  - DesktopAppInstaller_Dependencies.zip (extract; use the x64 .appx files)`r`n" +
+    "then run:`r`n" +
+    "  Add-AppxProvisionedPackage -Online -PackagePath <msixbundle> -LicensePath <License1.xml> -DependencyPackagePath <x64 .appx files>`r`n" +
+    "Sign out and in again afterwards. Note: winget on Server 2022 is not officially supported by Microsoft; " +
+    "Server Core is not supported at all. Running AppFetchR on a Windows 10/11 admin machine avoids this.")
+$clientFix = (
+    "Manual fix (Windows 10/11, as the affected user):`r`n" +
     "  Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe`r`n" +
-    "- Windows Server (as administrator): install App Installer together with its licence file`r`n" +
-    "  (both from github.com/microsoft/winget-cli/releases):`r`n" +
-    "  Add-AppxProvisionedPackage -Online -PackagePath <...msixbundle> -LicensePath <..._License1.xml>")
+    "or update 'App Installer' from the Microsoft Store.")
+$manualWinGetFix = if ($isServer) { $serverFix } else { $clientFix }
 
 $winget = Get-WinGetState
 if ($winget.State -eq 'OK') {
@@ -469,6 +481,7 @@ else {
     }
     Write-Host $state -ForegroundColor Yellow
     $scopeNote = if ($isAdmin) { 'for all users (running as administrator).' } else { 'for the current user. Run PowerShell as administrator to repair it for all users.' }
+    if ($isServer) { $scopeNote += "`r`n`r`nOn Windows Server the repair may not be able to license App Installer. If it fails, you will get the manual Server steps." }
     $answer = Show-AppFetchRDialog -Title $title -Kind Warning -Buttons YesNo -YesText 'Install / repair' -NoText 'Exit' -Message (
         "$state`r`n`r`nTry to install/repair it now with Repair-WinGetPackageManager -Latest?`r`n" +
         "This downloads the latest winget from Microsoft and installs it $scopeNote")

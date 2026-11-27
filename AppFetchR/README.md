@@ -31,6 +31,9 @@
 - Internet access to winget sources and vendor download sites
 - The DeployR passcode (set on the DeployR server under *Configure DeployR > Security Settings*)
 
+### Windows Server
+winget is officially available on Windows 10/11 and Windows Server 2025. On **Windows Server 2022** it works only after App Installer is provisioned manually with its licence; Microsoft treats this as experimental. **Server Core is not supported.** Without that step, winget fails with *"No applicable app licenses found"*, and AppFetchR shows the exact fix steps. Running AppFetchR on a Windows 10/11 admin machine avoids this.
+
 ## Quick start
 ```powershell
 Unblock-File .\DeployR-AppFetchR.ps1

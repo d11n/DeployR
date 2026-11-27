@@ -5,7 +5,7 @@ All notable changes to **DeployR AppFetchR**.
 Versions below 1.0.0 were internal development builds and were not published.
 
 ## 1.2.4
-- Fix: AppFetchR no longer crashes when the `winget.exe` alias exists but Windows refuses to start it (e.g. "No applicable app licenses found" on Windows Server or new user profiles). This is now detected as **winget cannot start**, with an offer to repair it via `Repair-WinGetPackageManager` (for all users when running as administrator). If the repair doesn't help, manual fix steps for Windows 10/11 and Windows Server are shown.
+- Fix: AppFetchR no longer crashes when the `winget.exe` alias exists but Windows refuses to start it (e.g. "No applicable app licenses found" on Windows Server or new user profiles). This is now detected as **winget cannot start**, with an offer to repair it via `Repair-WinGetPackageManager` (for all users when running as administrator). If the repair doesn't help, manual fix steps are shown. On Windows Server they are Server-specific (provisioning App Installer with its licence and dependencies via `Add-AppxProvisionedPackage`).
 
 ## 1.2.3
 - Action bar alignment: the status text, progress bar and the **Remove selected** / **Add to DeployR** buttons now share one vertical centre line. During an import the status text sits on the left and a slimmer 6 px progress bar to its right, instead of text above a bar.
