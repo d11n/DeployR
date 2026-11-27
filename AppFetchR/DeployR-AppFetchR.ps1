@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.5.2
+    Version     : 1.5.3
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.5.2'
+$AppVersion = '1.5.3'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -2208,6 +2208,16 @@ function Show-LanguagePicker {
         }
     })
     $grid.Add_CellClick({ param($s, $e) if ($e.RowIndex -ge 0) { Select-LanguageRow } })
+    # Hover highlight (the selected row keeps the blue selection colour)
+    $grid.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $grid.Add_CellMouseEnter({
+        param($s, $e)
+        if ($e.RowIndex -ge 0 -and $e.RowIndex -lt $s.RowCount) { $s.Rows[$e.RowIndex].DefaultCellStyle.BackColor = $Theme.Header }
+    })
+    $grid.Add_CellMouseLeave({
+        param($s, $e)
+        if ($e.RowIndex -ge 0 -and $e.RowIndex -lt $s.RowCount) { $s.Rows[$e.RowIndex].DefaultCellStyle.BackColor = $Theme.Panel }
+    })
     # Non-modal: clicking anywhere else (main window included) deactivates the picker and closes it
     $pop.Add_Deactivate({ if ($script:LP -and $script:LP.Pop -and -not $script:LP.Pop.IsDisposed) { $script:LP.Pop.Close() } })
     $pop.Add_FormClosed({

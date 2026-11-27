@@ -4,6 +4,9 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.5.3
+- The language dropdown highlights the row under the mouse pointer and shows a hand cursor.
+
 ## 1.5.2
 - Fix: table headers never wrap onto two lines. The **IN DEPLOYR** column in the search results is a little wider.
 
