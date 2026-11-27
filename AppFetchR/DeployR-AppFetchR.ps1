@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.5.1
+    Version     : 1.5.2
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.5.1'
+$AppVersion = '1.5.2'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -318,6 +318,7 @@ function Set-GridTheme {
     $h = $Grid.ColumnHeadersDefaultCellStyle
     $h.BackColor = $Theme.Panel; $h.ForeColor = $Theme.Muted; $h.Font = $FontLabel
     $h.SelectionBackColor = $Theme.Panel; $h.SelectionForeColor = $Theme.Muted
+    $h.WrapMode = [System.Windows.Forms.DataGridViewTriState]::False   # headers always on one line
     $c = $Grid.DefaultCellStyle
     $c.BackColor = $Theme.Panel; $c.ForeColor = $Theme.Text; $c.Font = $FontSmall
     $c.SelectionBackColor = $Theme.Selection; $c.SelectionForeColor = $Theme.Text
@@ -1279,7 +1280,7 @@ $colCheck.Name = 'Pick'; $colCheck.HeaderText = ''
 $colCheck.AutoSizeMode = 'None'; $colCheck.Width = 46; $colCheck.Resizable = 'False'
 $colCheck.ReadOnly = $true      # toggled by our own click handler (custom-drawn box)
 [void]$gridResults.Columns.Add($colCheck)
-foreach ($c in @(@('Name', 26), @('Vendor', 18), @('Id', 24), @('Version', 12), @('Type', 10), @('InDeployR', 13))) {
+foreach ($c in @(@('Name', 25), @('Vendor', 17), @('Id', 23), @('Version', 12), @('Type', 10), @('InDeployR', 16))) {
     $col = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
     $col.Name = $c[0]; $col.HeaderText = $c[0].ToUpper(); $col.FillWeight = $c[1]; $col.ReadOnly = $true
     [void]$gridResults.Columns.Add($col)

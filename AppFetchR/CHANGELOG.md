@@ -4,6 +4,9 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.5.2
+- Fix: table headers never wrap onto two lines. The **IN DEPLOYR** column in the search results is a little wider.
+
 ## 1.5.1
 - **LANGUAGE** moved directly after the Search button. Architecture is back to full width above the details panel.
 - The language dropdown now closes when you click its button again, click anywhere else in the window, or press Esc.
