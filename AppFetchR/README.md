@@ -8,7 +8,7 @@
 > [!WARNING]
 > **Tested on Windows Server 2025.** On other Windows versions, winget support varies; see [Compatibility](#compatibility). On Windows Server 2022, winget is **experimental** (not officially supported by Microsoft), and AppFetchR's automatic winget setup there changes the server for all users.
 
-![DeployR AppFetchR main window](images/appfetchr.png)
+![DeployR AppFetchR main window](images/appfetchr-v1.4.0.png)
 <sub>Illustration of the v1.4.0 main window with example data: 7-Zip added, 7-Zip ZS pending, two MSIX apps hidden, installer types still loading for some results.</sub>
 
 ## Features
