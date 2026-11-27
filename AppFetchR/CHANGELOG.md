@@ -4,6 +4,10 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.5.5
+- The language dropdown is now rounded on every system, including VMs and RDP sessions where Windows' own rounding is off. It has a visible 1 px border, so it stands out from the table behind it.
+- The selected and hovered rows in the language list are drawn as rounded highlights instead of square bars.
+
 ## 1.5.4
 - The language dropdown has rounded corners like the rest of the app. On Windows 11 / Server 2025 it uses native rounding (smooth edges, shadow, themed border); on older Windows the corners are clipped to a rounded shape.
 

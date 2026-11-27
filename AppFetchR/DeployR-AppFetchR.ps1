@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.5.4
+    Version     : 1.5.5
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.5.4'
+$AppVersion = '1.5.5'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -2141,31 +2141,23 @@ $script:LangClosedAt = [datetime]::MinValue
 
 function Set-RoundedPopup {
     <#
-      Rounded corners for a borderless popup.
-      Windows 11 / Server 2025 (build 22000+): native DWM rounding - smooth edges, shadow, themed border colour.
-      Older Windows: the window is clipped to a rounded shape (edges less smooth) with a 1 px border.
+      Rounded popup that does not depend on Windows' own rounding (which is off in VMs / RDP without a GPU):
+      the window is clipped to a rounded shape, and the surface panel paints a smooth 1 px border along it.
     #>
-    param([System.Windows.Forms.Form]$Popup)
-    if ([Environment]::OSVersion.Version.Build -ge 22000) {
-        $Popup.BackColor = $Theme.Panel
-        $Popup.Add_HandleCreated({
-            param($s, $e)
-            try {
-                $round = 2                                                          # DWMWCP_ROUND
-                [void][AppFetchRNative]::DwmSetWindowAttribute($s.Handle, 33, [ref]$round, 4)     # DWMWA_WINDOW_CORNER_PREFERENCE
-                $c = $Theme.Border
-                $colorRef = ([int]$c.B -shl 16) -bor ([int]$c.G -shl 8) -bor [int]$c.R
-                [void][AppFetchRNative]::DwmSetWindowAttribute($s.Handle, 34, [ref]$colorRef, 4)  # DWMWA_BORDER_COLOR
-            }
-            catch {}
-        })
-    }
-    else {
-        $Popup.BackColor = $Theme.Border                                            # shows as a 1 px border
-        $Popup.Padding = New-Object System.Windows.Forms.Padding(1)
-        $path = New-RoundedPath -Rect (New-Object System.Drawing.RectangleF(0, 0, $Popup.Width, $Popup.Height)) -Radius 10
-        $Popup.Region = New-Object System.Drawing.Region($path)
-    }
+    param([System.Windows.Forms.Form]$Popup, [System.Windows.Forms.Panel]$Surface, [float]$Radius = 10)
+    $Popup.BackColor = $Theme.Panel
+    $path = New-RoundedPath -Rect (New-Object System.Drawing.RectangleF(0, 0, $Popup.Width, $Popup.Height)) -Radius $Radius
+    $Popup.Region = New-Object System.Drawing.Region($path)
+    $Surface.Tag = @{ Radius = $Radius }
+    $Surface.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        $g.SmoothingMode = 'AntiAlias'
+        $rect = New-Object System.Drawing.RectangleF(0.5, 0.5, ($s.Width - 1.5), ($s.Height - 1.5))
+        $border = New-RoundedPath -Rect $rect -Radius $s.Tag.Radius
+        $pen = New-Object System.Drawing.Pen($Theme.Muted, 1)
+        $g.DrawPath($pen, $border); $pen.Dispose(); $border.Dispose()
+    })
 }
 
 function Show-LanguagePicker {
@@ -2178,7 +2170,6 @@ function Show-LanguagePicker {
     $pop.ShowInTaskbar = $false
     $pop.StartPosition = 'Manual'
     $pop.Size = New-Object System.Drawing.Size(320, 360)
-    Set-RoundedPopup $pop
     $pop.KeyPreview = $true
     $pop.Font = $FontNormal
     $screenPt = $buttonLang.PointToScreen((New-Object System.Drawing.Point(($buttonLang.Width - 320), ($buttonLang.Height + 4))))
@@ -2188,6 +2179,7 @@ function Show-LanguagePicker {
     $inner.Dock = 'Fill'
     $inner.BackColor = $Theme.Panel
     $pop.Controls.Add($inner)
+    Set-RoundedPopup -Popup $pop -Surface $inner
 
     $search = New-ThemedTextBox -X 10 -Y 10 -W 298 -Parent $inner
     $search.PlaceholderText = 'Search language or code, e.g. latv, de-DE'
@@ -2236,15 +2228,40 @@ function Show-LanguagePicker {
         }
     })
     $grid.Add_CellClick({ param($s, $e) if ($e.RowIndex -ge 0) { Select-LanguageRow } })
-    # Hover highlight (the selected row keeps the blue selection colour)
+    # Rounded row highlights: selected = blue, hover = grey (painted per row; cells only draw their text)
     $grid.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $script:LangHover = -1
+    $grid.Add_RowPrePaint({
+        param($s, $e)
+        $skip = [System.Windows.Forms.DataGridViewPaintParts]::Background -bor
+                [System.Windows.Forms.DataGridViewPaintParts]::SelectionBackground -bor
+                [System.Windows.Forms.DataGridViewPaintParts]::Focus
+        $e.PaintParts = $e.PaintParts -band (-bnot $skip)
+        $g = $e.Graphics
+        $w = $s.Columns.GetColumnsWidth([System.Windows.Forms.DataGridViewElementStates]::Visible)
+        $rb = New-Object System.Drawing.Rectangle($e.RowBounds.X, $e.RowBounds.Y, $w, $e.RowBounds.Height)
+        $b = New-Object System.Drawing.SolidBrush($Theme.Panel); $g.FillRectangle($b, $rb); $b.Dispose()
+        $selected = $s.Rows[$e.RowIndex].Selected
+        if ($selected -or $script:LangHover -eq $e.RowIndex) {
+            $g.SmoothingMode = 'AntiAlias'
+            $r = New-Object System.Drawing.RectangleF(($rb.X + 3), ($rb.Y + 2), ($rb.Width - 6), ($rb.Height - 4))
+            $path = New-RoundedPath -Rect $r -Radius 6
+            $fill = if ($selected) { $Theme.Selection } else { $Theme.Header }
+            $b = New-Object System.Drawing.SolidBrush($fill); $g.FillPath($b, $path); $b.Dispose(); $path.Dispose()
+        }
+    })
     $grid.Add_CellMouseEnter({
         param($s, $e)
-        if ($e.RowIndex -ge 0 -and $e.RowIndex -lt $s.RowCount) { $s.Rows[$e.RowIndex].DefaultCellStyle.BackColor = $Theme.Header }
+        if ($e.RowIndex -lt 0 -or $e.RowIndex -ge $s.RowCount) { return }
+        $old = $script:LangHover
+        $script:LangHover = $e.RowIndex
+        if ($old -ge 0 -and $old -lt $s.RowCount) { $s.InvalidateRow($old) }
+        $s.InvalidateRow($e.RowIndex)
     })
-    $grid.Add_CellMouseLeave({
-        param($s, $e)
-        if ($e.RowIndex -ge 0 -and $e.RowIndex -lt $s.RowCount) { $s.Rows[$e.RowIndex].DefaultCellStyle.BackColor = $Theme.Panel }
+    $grid.Add_MouseLeave({
+        $old = $script:LangHover
+        $script:LangHover = -1
+        if ($old -ge 0 -and $old -lt $this.RowCount) { $this.InvalidateRow($old) }
     })
     # Non-modal: clicking anywhere else (main window included) deactivates the picker and closes it
     $pop.Add_Deactivate({ if ($script:LP -and $script:LP.Pop -and -not $script:LP.Pop.IsDisposed) { $script:LP.Pop.Close() } })
