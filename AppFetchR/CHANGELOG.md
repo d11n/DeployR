@@ -4,6 +4,9 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.5.6
+- Fix: no separator lines between the entries in the language dropdown. They used to appear and then disappear on hover.
+
 ## 1.5.5
 - The language dropdown is now rounded on every system, including VMs and RDP sessions where Windows' own rounding is off. It has a visible 1 px border, so it stands out from the table behind it.
 - The selected and hovered rows in the language list are drawn as rounded highlights instead of square bars.

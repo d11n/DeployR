@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.5.5
+    Version     : 1.5.6
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.5.5'
+$AppVersion = '1.5.6'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -2196,6 +2196,7 @@ function Show-LanguagePicker {
     $grid.ReadOnly = $true
     $grid.MultiSelect = $false
     $grid.CellBorderStyle = 'None'
+    $grid.GridColor = $Theme.Panel                     # no separator lines between languages
     $grid.AlternatingRowsDefaultCellStyle.BackColor = $Theme.Panel
     $grid.Dock = 'Fill'
     $cCode = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
@@ -2235,7 +2236,8 @@ function Show-LanguagePicker {
         param($s, $e)
         $skip = [System.Windows.Forms.DataGridViewPaintParts]::Background -bor
                 [System.Windows.Forms.DataGridViewPaintParts]::SelectionBackground -bor
-                [System.Windows.Forms.DataGridViewPaintParts]::Focus
+                [System.Windows.Forms.DataGridViewPaintParts]::Focus -bor
+                [System.Windows.Forms.DataGridViewPaintParts]::Border
         $e.PaintParts = $e.PaintParts -band (-bnot $skip)
         $g = $e.Graphics
         $w = $s.Columns.GetColumnsWidth([System.Windows.Forms.DataGridViewElementStates]::Visible)
