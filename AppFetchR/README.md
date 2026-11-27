@@ -35,6 +35,16 @@
 - Internet access to winget sources and vendor download sites
 - The DeployR passcode (set on the DeployR server under *Configure DeployR > Security Settings*)
 
+## Recommended setup
+> [!TIP]
+> **Best experience: run AppFetchR on the DeployR server itself**, ideally Windows Server 2025, which is the tested setup.
+> - The DeployR.Utility module is already installed there and found automatically.
+> - `Connect-DeployR` reaches the local DeployR service without extra configuration.
+> - The application source root can be a local disk (e.g. `D:\DeployR Source Files\Applications`), so there are no share permissions, drive mappings or extra network copies.
+> - winget is available out of the box on Server 2025.
+>
+> On a Server 2022 DeployR server, winget needs the one-time setup described below. Running AppFetchR on another machine is possible, but not yet tested.
+
 ## Compatibility
 
 | Operating system | winget status (Microsoft) | AppFetchR status |
@@ -54,8 +64,8 @@
 >
 > This changes the server and can only be undone by an administrator (`Remove-AppxProvisionedPackage`). Do it deliberately, and preferably not first on a production DeployR server. If the automatic setup fails, AppFetchR shows the manual steps.
 
-> [!TIP]
-> If winget is a problem on your server, running AppFetchR on a Windows 10/11 or Server 2025 admin machine may avoid it. This needs the DeployR client (DeployR.Utility module) on that machine, able to reach your DeployR server. Running AppFetchR remotely like this has not been tested yet.
+> [!NOTE]
+> **Alternative:** if you can't set up winget on your DeployR server, running AppFetchR on a Windows 10/11 or Server 2025 admin machine may avoid it. This needs the DeployR client (DeployR.Utility module) on that machine, able to reach your DeployR server. Running AppFetchR remotely like this has not been tested yet. For the source folder on a file share, see [Network shares](#network-shares).
 
 ## Quick start
 ```powershell
@@ -68,6 +78,16 @@ pwsh -ExecutionPolicy Bypass -File .\DeployR-AppFetchR.ps1
 2. Enter the DeployR passcode and click **Connect**.
 3. Search (Ctrl+F) and tick the apps you want.
 4. Pick the architecture and click **Add N to DeployR**.
+
+## Network shares
+The application source root can be on a network share:
+- **Use a UNC path with a subfolder**, e.g. `\\fileserver\DeployR\Applications`. The root of a share (`\\fileserver\DeployR`) is rejected, just like `D:\`.
+- **Prefer UNC over mapped drives.** Mapped drive letters (e.g. `Z:`) usually don't exist in an elevated (Run as administrator) session, so a saved `Z:\...` path can show as *not available* after AppFetchR restarts itself as administrator.
+- **Permissions:** the account running AppFetchR needs read and write access on the share and in NTFS. AppFetchR tests this with a small temporary file.
+- **Speed:** installers are written to the share and read back for the hash check and the DeployR upload. For large apps over slow links, a local folder is faster.
+
+> [!NOTE]
+> Downloading to and uploading from a UNC path is expected to work but has not been tested yet.
 
 ## Settings
 `%APPDATA%\DeployR-AppFetchR\settings.json` stores:
