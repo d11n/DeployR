@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.2.4
+    Version     : 1.3.0
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.2.4'
+$AppVersion = '1.3.0'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -464,24 +464,131 @@ $clientFix = (
     "or update 'App Installer' from the Microsoft Store.")
 $manualWinGetFix = if ($isServer) { $serverFix } else { $clientFix }
 
+function Install-WinGetOnServer {
+    <#
+      Automates the Windows Server procedure (Server 2022 etc., no Microsoft Store):
+        1. reads the latest winget release from the GitHub API (microsoft/winget-cli)
+        2. downloads the App Installer .msixbundle, its *_License1.xml and DesktopAppInstaller_Dependencies.zip
+        3. verifies each download against the SHA256 digest GitHub publishes (when available)
+        4. provisions App Installer machine-wide with its licence and the x64/arm64 dependencies
+           (Add-AppxProvisionedPackage -Online ... -LicensePath ... -DependencyPackagePath ...)
+        5. registers it for the current user so winget works without signing out
+      Requires administrator. Throws with a readable message on failure.
+    #>
+    $headers = @{ 'User-Agent' = 'DeployR-AppFetchR'; 'Accept' = 'application/vnd.github+json' }
+    Write-Host 'Reading the latest winget release from GitHub...' -ForegroundColor Yellow
+    $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/microsoft/winget-cli/releases/latest' -Headers $headers -ErrorAction Stop
+
+    $pick = {
+        param([string]$Pattern, [string]$What)
+        $asset = @($release.assets | Where-Object { $_.name -match $Pattern }) | Select-Object -First 1
+        if (-not $asset) { throw "The latest winget release ($($release.tag_name)) has no $What file." }
+        return $asset
+    }
+    $bundleAsset = & $pick '^Microsoft\.DesktopAppInstaller_8wekyb3d8bbwe\.msixbundle$' 'App Installer .msixbundle'
+    $licenseAsset = & $pick '_License1\.xml$' 'licence (*_License1.xml)'
+    $depsAsset = @($release.assets | Where-Object { $_.name -match '^DesktopAppInstaller_Dependencies\.zip$' }) | Select-Object -First 1
+
+    $work = Join-Path $env:TEMP "AppFetchR-winget\$($release.tag_name)"
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+
+    $download = {
+        param($Asset)
+        $target = Join-Path $work $Asset.name
+        Write-Host "  Downloading $($Asset.name)..." -ForegroundColor Gray
+        Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $target -Headers @{ 'User-Agent' = 'DeployR-AppFetchR' } -ErrorAction Stop
+        if ($Asset.digest -and $Asset.digest -match '^sha256:(?<h>[0-9a-fA-F]{64})$') {
+            $actual = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+            if ($actual -ne $Matches.h) { throw "SHA256 mismatch for $($Asset.name) - download rejected." }
+            Write-Host "    SHA256 verified" -ForegroundColor Gray
+        }
+        return $target
+    }
+    $bundlePath = & $download $bundleAsset
+    $licensePath = & $download $licenseAsset
+
+    $depPaths = @()
+    if ($depsAsset) {
+        $zip = & $download $depsAsset
+        $depDir = Join-Path $work 'dependencies'
+        Expand-Archive -LiteralPath $zip -DestinationPath $depDir -Force
+        $cpu = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+        $depPaths = @(Get-ChildItem -LiteralPath $depDir -Recurse -File |
+            Where-Object { $_.Extension -in '.appx', '.msix' -and $_.FullName -match "[\\/]$cpu[\\/]" } |
+            Select-Object -ExpandProperty FullName)
+        Write-Host "  $($depPaths.Count) dependency package(s) for $cpu" -ForegroundColor Gray
+    }
+    else {
+        Write-Host '  Release has no dependencies zip - provisioning without explicit dependencies.' -ForegroundColor Yellow
+    }
+
+    Write-Host "Provisioning App Installer $($release.tag_name) for all users..." -ForegroundColor Yellow
+    $provision = @{ Online = $true; PackagePath = $bundlePath; LicensePath = $licensePath; ErrorAction = 'Stop' }
+    if ($depPaths.Count) { $provision.DependencyPackagePath = $depPaths }
+    Add-AppxProvisionedPackage @provision | Out-Null
+
+    # Make it usable in this session for the current user (otherwise only after the next sign-in)
+    try { Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction Stop }
+    catch { Write-Host "  Registration for the current user deferred to next sign-in: $($_.Exception.Message)" -ForegroundColor Yellow }
+}
+
+function Restart-AppFetchRElevated {
+    # Relaunch this script in an elevated PowerShell 7 window, then exit this instance
+    $pwshPath = (Get-Process -Id $PID).Path
+    Start-Process -FilePath $pwshPath -Verb RunAs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+    exit 0
+}
+
 $winget = Get-WinGetState
 if ($winget.State -eq 'OK') {
     Write-Host "winget $($winget.Version) present." -ForegroundColor Green
 }
+elseif ($isServer) {
+    # --- Windows Server: automated licence provisioning (the manual procedure, scripted) ---
+    $reason = switch ($winget.State) {
+        'Missing' { 'winget is not installed.' }
+        'Old' { "winget $($winget.Version) is installed, but 1.8 or newer is required." }
+        default { "winget is installed, but Windows refuses to start it:`r`n$($winget.Error)" }
+    }
+    Write-Host $reason -ForegroundColor Yellow
+    $intro = "$reason`r`n`r`n$osName has no Microsoft Store, so App Installer (winget) must be provisioned with its licence. " +
+    "AppFetchR can do this automatically: it downloads the latest App Installer, its licence and dependencies from " +
+    "github.com/microsoft/winget-cli/releases, verifies them and provisions them for all users on this server.`r`n`r`n" +
+    'Note: Microsoft does not officially support winget on Windows Server 2022. Server Core is not supported.'
+    if (-not $isAdmin) {
+        $answer = Show-AppFetchRDialog -Title 'winget needs setting up' -Kind Warning -Buttons YesNo `
+            -YesText 'Restart as admin' -NoText 'Exit' -Message ($intro + "`r`n`r`nThis needs administrator rights once. Restart AppFetchR as administrator?")
+        if ($answer -eq 'Yes') {
+            try { Restart-AppFetchRElevated } catch { Stop-AppFetchR "Could not restart as administrator:`r`n$($_.Exception.Message)`r`n`r`n$manualWinGetFix" }
+        }
+        Stop-AppFetchR "winget 1.8+ is required. Exiting without changes.`r`n`r`n$manualWinGetFix"
+    }
+    $answer = Show-AppFetchRDialog -Title 'winget needs setting up' -Kind Warning -Buttons YesNo `
+        -YesText 'Install winget' -NoText 'Exit' -Message ($intro + "`r`n`r`nThis changes the server (machine-wide app provisioning). Continue?")
+    if ($answer -ne 'Yes') { Stop-AppFetchR "winget 1.8+ is required. Exiting without changes.`r`n`r`n$manualWinGetFix" }
+    try { Install-WinGetOnServer }
+    catch { Stop-AppFetchR "Automatic winget setup failed:`r`n$($_.Exception.Message)`r`n`r`n$manualWinGetFix" }
+
+    $winget = Get-WinGetState
+    if ($winget.State -ne 'OK') {
+        Stop-AppFetchR ("App Installer was provisioned, but winget does not start in this session yet:`r`n" +
+            "$($winget.Error)`r`n`r`nSign out and back in (or restart the server), then start AppFetchR again.")
+    }
+    Write-Host "winget $($winget.Version) ready." -ForegroundColor Green
+}
 else {
+    # --- Windows 10/11: Repair-WinGetPackageManager ---
     switch ($winget.State) {
         'Missing' { $title = 'winget missing'; $state = 'winget is not installed.' }
         'Old' { $title = 'winget outdated'; $state = "winget $($winget.Version) is installed, but 1.8 or newer is required." }
         'Broken' {
             $title = 'winget cannot start'
             $state = "winget is installed, but Windows refuses to start it:`r`n$($winget.Error)`r`n`r`n" +
-            'This usually means App Installer is not registered or licensed for this user ' +
-            '(common on Windows Server and on new user profiles).'
+            'This usually means App Installer is not registered for this user (common on new user profiles).'
         }
     }
     Write-Host $state -ForegroundColor Yellow
     $scopeNote = if ($isAdmin) { 'for all users (running as administrator).' } else { 'for the current user. Run PowerShell as administrator to repair it for all users.' }
-    if ($isServer) { $scopeNote += "`r`n`r`nOn Windows Server the repair may not be able to license App Installer. If it fails, you will get the manual Server steps." }
     $answer = Show-AppFetchRDialog -Title $title -Kind Warning -Buttons YesNo -YesText 'Install / repair' -NoText 'Exit' -Message (
         "$state`r`n`r`nTry to install/repair it now with Repair-WinGetPackageManager -Latest?`r`n" +
         "This downloads the latest winget from Microsoft and installs it $scopeNote")

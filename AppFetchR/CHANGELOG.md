@@ -4,6 +4,14 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.3.0
+- **Automatic winget setup on Windows Server** (e.g. Server 2022, where winget fails with "No applicable app licenses found"). AppFetchR now:
+  - reads the latest release from github.com/microsoft/winget-cli
+  - downloads App Installer, its licence and dependencies, and verifies them against GitHub's SHA256 digests
+  - provisions them machine-wide with `Add-AppxProvisionedPackage` and registers them for the current user
+- When not running as administrator, it offers to restart itself elevated.
+- If anything fails, the manual steps are still shown.
+
 ## 1.2.4
 - Fix: AppFetchR no longer crashes when the `winget.exe` alias exists but Windows refuses to start it (e.g. "No applicable app licenses found" on Windows Server or new user profiles). This is now detected as **winget cannot start**, with an offer to repair it via `Repair-WinGetPackageManager` (for all users when running as administrator). If the repair doesn't help, manual fix steps are shown. On Windows Server they are Server-specific (provisioning App Installer with its licence and dependencies via `Add-AppxProvisionedPackage`).
 
