@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.2.3
+    Version     : 1.2.4
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.2.3'
+$AppVersion = '1.2.4'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -416,36 +416,76 @@ foreach ($moduleName in $requiredModules.Keys) {
 # ---------------------------------------------------------------------------
 # winget itself: must exist and be 1.8+ (needed for "winget download")
 # ---------------------------------------------------------------------------
-function Get-WinGetVersion {
-    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) { return $null }
-    $raw = (& winget.exe --version 2>$null | Out-String).Trim()     # e.g. "v1.9.25200"
-    if ($raw -match 'v?(\d+\.\d+(\.\d+)?)') { return [version]$Matches[1] }
-    return $null
+function Get-WinGetState {
+    <#
+      Returns @{ State = 'OK' | 'Old' | 'Missing' | 'Broken'; Version; Error }
+      'Broken' = the winget.exe alias exists but Windows cannot start it, e.g.
+      "No applicable app licenses found" (App Installer not registered/licensed for this user -
+      common on Windows Server and new user profiles). Never throws.
+    #>
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        return @{ State = 'Missing'; Version = $null; Error = $null }
+    }
+    try {
+        $raw = (& winget.exe --version 2>$null | Out-String).Trim()     # e.g. "v1.9.25200"
+    }
+    catch {
+        # Drop PowerShell's "At line:..." position suffix - only the Windows reason is useful here
+        $msg = ($_.Exception.Message -replace '(?s)\s*At (line:\d+|[A-Za-z]:\\|\\\\).*$', '').Trim()
+        return @{ State = 'Broken'; Version = $null; Error = $msg }
+    }
+    if ($raw -match 'v?(\d+\.\d+(\.\d+)?)') {
+        $ver = [version]$Matches[1]
+        $state = if ($ver -ge [version]'1.8') { 'OK' } else { 'Old' }
+        return @{ State = $state; Version = $ver; Error = $null }
+    }
+    return @{ State = 'Broken'; Version = $null; Error = "Unexpected output from 'winget --version': $raw" }
 }
 
-$minWinGet = [version]'1.8'
-$wingetVersion = Get-WinGetVersion
-if ($wingetVersion -and $wingetVersion -ge $minWinGet) {
-    Write-Host "winget $wingetVersion present." -ForegroundColor Green
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+$manualWinGetFix = (
+    "Manual fix:`r`n" +
+    "- Windows 10/11 (as the affected user):`r`n" +
+    "  Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe`r`n" +
+    "- Windows Server (as administrator): install App Installer together with its licence file`r`n" +
+    "  (both from github.com/microsoft/winget-cli/releases):`r`n" +
+    "  Add-AppxProvisionedPackage -Online -PackagePath <...msixbundle> -LicensePath <..._License1.xml>")
+
+$winget = Get-WinGetState
+if ($winget.State -eq 'OK') {
+    Write-Host "winget $($winget.Version) present." -ForegroundColor Green
 }
 else {
-    $state = if ($wingetVersion) { "winget $wingetVersion is installed, but 1.8 or newer is required." } else { 'winget is not installed.' }
+    switch ($winget.State) {
+        'Missing' { $title = 'winget missing'; $state = 'winget is not installed.' }
+        'Old' { $title = 'winget outdated'; $state = "winget $($winget.Version) is installed, but 1.8 or newer is required." }
+        'Broken' {
+            $title = 'winget cannot start'
+            $state = "winget is installed, but Windows refuses to start it:`r`n$($winget.Error)`r`n`r`n" +
+            'This usually means App Installer is not registered or licensed for this user ' +
+            '(common on Windows Server and on new user profiles).'
+        }
+    }
     Write-Host $state -ForegroundColor Yellow
-    $answer = Show-AppFetchRDialog -Title 'winget missing or outdated' -Kind Warning -Buttons YesNo -YesText 'Install / update' -NoText 'Exit' -Message (
-        "$state`r`n`r`nInstall/update it now with Repair-WinGetPackageManager -Latest?`r`n" +
-        'This downloads the latest winget from Microsoft and changes it machine-wide.')
-    if ($answer -ne 'Yes') { Stop-AppFetchR 'winget 1.8+ is required. Exiting without changes.' }
+    $scopeNote = if ($isAdmin) { 'for all users (running as administrator).' } else { 'for the current user. Run PowerShell as administrator to repair it for all users.' }
+    $answer = Show-AppFetchRDialog -Title $title -Kind Warning -Buttons YesNo -YesText 'Install / repair' -NoText 'Exit' -Message (
+        "$state`r`n`r`nTry to install/repair it now with Repair-WinGetPackageManager -Latest?`r`n" +
+        "This downloads the latest winget from Microsoft and installs it $scopeNote")
+    if ($answer -ne 'Yes') { Stop-AppFetchR "winget 1.8+ is required. Exiting without changes.`r`n`r`n$manualWinGetFix" }
     try {
-        Write-Host 'Installing/updating winget...' -ForegroundColor Yellow
-        Repair-WinGetPackageManager -Latest -Force
+        Write-Host 'Installing/repairing winget...' -ForegroundColor Yellow
+        if ($isAdmin) { Repair-WinGetPackageManager -Latest -Force -AllUsers }
+        else { Repair-WinGetPackageManager -Latest -Force }
     }
-    catch { Stop-AppFetchR "winget install/update failed:`r`n`r`n$($_.Exception.Message)" }
+    catch { Stop-AppFetchR "winget install/repair failed:`r`n$($_.Exception.Message)`r`n`r`n$manualWinGetFix" }
 
-    $wingetVersion = Get-WinGetVersion
-    if (-not $wingetVersion -or $wingetVersion -lt $minWinGet) {
-        Stop-AppFetchR "winget still not available (or older than 1.8) after install.`r`nTry restarting PowerShell, or install App Installer manually."
+    $winget = Get-WinGetState
+    if ($winget.State -ne 'OK') {
+        $detail = if ($winget.Error) { $winget.Error } elseif ($winget.Version) { "Version $($winget.Version) is still older than 1.8." } else { 'winget.exe was not found.' }
+        Stop-AppFetchR "winget is still not usable after the repair:`r`n$detail`r`n`r`nRestart PowerShell (or sign out and in) and try again.`r`n`r`n$manualWinGetFix"
     }
-    Write-Host "winget $wingetVersion ready." -ForegroundColor Green
+    Write-Host "winget $($winget.Version) ready." -ForegroundColor Green
 }
 
 # ---------------------------------------------------------------------------
