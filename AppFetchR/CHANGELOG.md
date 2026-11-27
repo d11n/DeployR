@@ -4,6 +4,9 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.5.7
+- The language list in the dropdown is now drawn entirely by AppFetchR instead of using a table control. There are no separator lines or other leftovers, and the selected and hovered entries are smooth rounded highlights. It supports the mouse wheel, its own slim scrollbar (drag or click), and ↑/↓/PageUp/PageDown/Enter/Esc.
+
 ## 1.5.6
 - Fix: no separator lines between the entries in the language dropdown. They used to appear and then disappear on hover.
 

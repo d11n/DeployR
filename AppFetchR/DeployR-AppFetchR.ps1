@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.5.6
+    Version     : 1.5.7
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.5.6'
+$AppVersion = '1.5.7'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -2110,30 +2110,55 @@ function Set-AppLanguage {
     else { Update-InstallerMarks; Restart-DetailsPrefetch }
 }
 
+# The list is drawn entirely by the script on a double-buffered PictureBox (no grid control):
+# rounded highlights, no separator lines, own slim scrollbar, mouse wheel and keyboard support.
+function Get-LangMetrics {
+    $lp = $script:LP
+    $visible = [Math]::Max(1, [int][Math]::Floor($lp.Canvas.Height / $lp.RowH))
+    $max = [Math]::Max(0, $lp.Items.Count - $visible)
+    return @{ Visible = $visible; Max = $max }
+}
+
+function Set-LangTop {
+    param([int]$Top)
+    $m = Get-LangMetrics
+    $script:LP.Top = [Math]::Min([Math]::Max(0, $Top), $m.Max)
+    $script:LP.Canvas.Invalidate()
+}
+
+function Set-LangSelection {
+    # Select an item and scroll it into view
+    param([int]$Index)
+    $lp = $script:LP
+    if ($lp.Items.Count -eq 0) { $lp.Sel = -1; $lp.Canvas.Invalidate(); return }
+    $lp.Sel = [Math]::Min([Math]::Max(0, $Index), $lp.Items.Count - 1)
+    $m = Get-LangMetrics
+    if ($lp.Sel -lt $lp.Top) { Set-LangTop $lp.Sel }
+    elseif ($lp.Sel -ge $lp.Top + $m.Visible) { Set-LangTop ($lp.Sel - $m.Visible + 1) }
+    else { $lp.Canvas.Invalidate() }
+}
+
 function Update-LanguageRows {
-    # Filters the picker list by code or English name; keeps the current language highlighted
+    # Filters by code or English name; pre-selects the current language (or the first match)
     param([string]$Filter)
-    $grid = $script:LP.Grid
-    $grid.Rows.Clear()
+    $lp = $script:LP
     $f = $Filter.Trim()
-    foreach ($l in (Get-LanguageList)) {
-        if (-not $f -or $l.Code -like "*$f*" -or $l.Name -like "*$f*" -or (-not $l.Code -and 'default' -like "*$f*")) {
-            $i = $grid.Rows.Add($(if ($l.Code) { $l.Code } else { 'Default' }), $l.Name)
-            $grid.Rows[$i].Tag = $l.Code
-            if ($l.Code -eq $script:Locale) { $grid.Rows[$i].Cells['Code'].Style.ForeColor = $Theme.Accent }
-        }
-    }
-    $sel = $null
-    foreach ($r in $grid.Rows) { if ($r.Tag -eq $script:Locale) { $sel = $r; break } }
-    if (-not $sel -and $grid.RowCount) { $sel = $grid.Rows[0] }
-    if ($sel) { $grid.CurrentCell = $sel.Cells[0]; Set-GridFirstRow -Grid $grid -Index ($sel.Index - 3) }
+    $lp.Items = @(Get-LanguageList | Where-Object {
+            -not $f -or $_.Code -like "*$f*" -or $_.Name -like "*$f*" -or (-not $_.Code -and 'default' -like "*$f*")
+        })
+    $sel = 0
+    for ($i = 0; $i -lt $lp.Items.Count; $i++) { if ($lp.Items[$i].Code -eq $script:Locale) { $sel = $i; break } }
+    $lp.Hover = -1
+    $lp.Top = 0
+    Set-LangSelection $sel
+    Set-LangTop ($lp.Sel - 3)
 }
 
 function Select-LanguageRow {
-    $grid = $script:LP.Grid
-    if (-not $grid.CurrentRow) { return }
-    $code = [string]$grid.CurrentRow.Tag
-    $script:LP.Pop.Close()
+    $lp = $script:LP
+    if ($lp.Sel -lt 0 -or $lp.Sel -ge $lp.Items.Count) { return }
+    $code = [string]$lp.Items[$lp.Sel].Code
+    $lp.Pop.Close()
     Set-AppLanguage $code
 }
 
@@ -2165,6 +2190,7 @@ function Show-LanguagePicker {
     # picker, which closes it - so don't reopen it if it was closed a moment ago.)
     if ($script:LP -and $script:LP.Pop -and -not $script:LP.Pop.IsDisposed) { $script:LP.Pop.Close(); return }
     if (((Get-Date) - $script:LangClosedAt).TotalMilliseconds -lt 300) { return }
+
     $pop = New-Object System.Windows.Forms.Form
     $pop.FormBorderStyle = 'None'
     $pop.ShowInTaskbar = $false
@@ -2172,8 +2198,7 @@ function Show-LanguagePicker {
     $pop.Size = New-Object System.Drawing.Size(320, 360)
     $pop.KeyPreview = $true
     $pop.Font = $FontNormal
-    $screenPt = $buttonLang.PointToScreen((New-Object System.Drawing.Point(($buttonLang.Width - 320), ($buttonLang.Height + 4))))
-    $pop.Location = $screenPt
+    $pop.Location = $buttonLang.PointToScreen((New-Object System.Drawing.Point(($buttonLang.Width - 320), ($buttonLang.Height + 4))))
 
     $inner = New-Object System.Windows.Forms.Panel
     $inner.Dock = 'Fill'
@@ -2184,86 +2209,116 @@ function Show-LanguagePicker {
     $search = New-ThemedTextBox -X 10 -Y 10 -W 298 -Parent $inner
     $search.PlaceholderText = 'Search language or code, e.g. latv, de-DE'
 
-    $holder = New-Object System.Windows.Forms.Panel
-    $holder.Location = New-Object System.Drawing.Point(6, 52)
-    $holder.Size = New-Object System.Drawing.Size(306, 298)
-    $holder.BackColor = $Theme.Panel
-    $inner.Controls.Add($holder)
+    $canvas = New-Object System.Windows.Forms.PictureBox      # double-buffered by default - no flicker
+    $canvas.Location = New-Object System.Drawing.Point(6, 52)
+    $canvas.Size = New-Object System.Drawing.Size(306, 298)
+    $canvas.BackColor = $Theme.Panel
+    $canvas.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $inner.Controls.Add($canvas)
 
-    $grid = New-Object System.Windows.Forms.DataGridView
-    Set-GridTheme $grid
-    $grid.ColumnHeadersVisible = $false
-    $grid.ReadOnly = $true
-    $grid.MultiSelect = $false
-    $grid.CellBorderStyle = 'None'
-    $grid.GridColor = $Theme.Panel                     # no separator lines between languages
-    $grid.AlternatingRowsDefaultCellStyle.BackColor = $Theme.Panel
-    $grid.Dock = 'Fill'
-    $cCode = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
-    $cCode.Name = 'Code'; $cCode.FillWeight = 28
-    $cName = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
-    $cName.Name = 'Lang'; $cName.FillWeight = 72
-    $cName.DefaultCellStyle.ForeColor = $Theme.Muted
-    [void]$grid.Columns.Add($cCode); [void]$grid.Columns.Add($cName)
-    $holder.Controls.Add($grid)
-    Add-SlimScrollBar $grid
+    $script:LP = @{ Pop = $pop; Search = $search; Canvas = $canvas; Items = @(); Sel = -1; Hover = -1; Top = 0;
+        RowH = 28; BarW = 12; Drag = $false; DragOffset = 0; ThumbY = 0; ThumbH = 0 }
 
-    # Handlers below use $script:LP (not locals) so they work however PowerShell scopes event handlers
-    $script:LP = @{ Pop = $pop; Grid = $grid; Search = $search }
+    $canvas.Add_Paint({
+        param($s, $e)
+        $lp = $script:LP
+        $g = $e.Graphics
+        $g.Clear($Theme.Panel)
+        $m = Get-LangMetrics
+        $listW = $s.Width - $lp.BarW
+        $flags = [System.Windows.Forms.TextFormatFlags]'VerticalCenter, SingleLine, EndEllipsis, NoPrefix'
+        for ($row = 0; $row -le $m.Visible; $row++) {
+            $i = $lp.Top + $row
+            if ($i -ge $lp.Items.Count) { break }
+            $item = $lp.Items[$i]
+            $y = $row * $lp.RowH
+            if ($i -eq $lp.Sel -or $i -eq $lp.Hover) {
+                $g.SmoothingMode = 'AntiAlias'
+                $r = New-Object System.Drawing.RectangleF(2, ($y + 2), ($listW - 4), ($lp.RowH - 4))
+                $path = New-RoundedPath -Rect $r -Radius 6
+                $fill = if ($i -eq $lp.Sel) { $Theme.Selection } else { $Theme.Header }
+                $b = New-Object System.Drawing.SolidBrush($fill); $g.FillPath($b, $path); $b.Dispose(); $path.Dispose()
+            }
+            $code = if ($item.Code) { $item.Code } else { 'Default' }
+            $codeColor = if ($item.Code -eq $script:Locale -and $i -ne $lp.Sel) { $Theme.Accent } else { $Theme.Text }
+            [System.Windows.Forms.TextRenderer]::DrawText($g, $code, $FontSmall,
+                (New-Object System.Drawing.Rectangle(10, $y, 82, $lp.RowH)), $codeColor, $flags)
+            [System.Windows.Forms.TextRenderer]::DrawText($g, $item.Name, $FontSmall,
+                (New-Object System.Drawing.Rectangle(96, $y, ($listW - 102), $lp.RowH)), $Theme.Muted, $flags)
+        }
+        if ($lp.Items.Count -eq 0) {
+            [System.Windows.Forms.TextRenderer]::DrawText($g, 'No matching language', $FontNormal,
+                (New-Object System.Drawing.Rectangle(0, 0, $listW, 60)), $Theme.Muted, [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter')
+        }
+        if ($m.Max -gt 0) {
+            # Slim scrollbar thumb
+            $g.SmoothingMode = 'AntiAlias'
+            $thumbH = [Math]::Max(28, [int]($s.Height * $m.Visible / $lp.Items.Count))
+            $thumbY = [int](($s.Height - $thumbH) * $lp.Top / $m.Max)
+            $color = if ($lp.Drag) { $Theme.Muted } else { $Theme.Border }
+            $path = New-RoundedPath -Rect (New-Object System.Drawing.RectangleF(($s.Width - 9), ($thumbY + 1), 6, ($thumbH - 2))) -Radius 3
+            $b = New-Object System.Drawing.SolidBrush($color); $g.FillPath($b, $path); $b.Dispose(); $path.Dispose()
+            $lp.ThumbY = $thumbY; $lp.ThumbH = $thumbH
+        }
+    })
+    $canvas.Add_MouseMove({
+        param($s, $e)
+        $lp = $script:LP
+        if ($lp.Drag) {
+            $m = Get-LangMetrics
+            $ratio = ($e.Y - $lp.DragOffset) / [Math]::Max(1, ($s.Height - $lp.ThumbH))
+            Set-LangTop ([int][Math]::Round($ratio * $m.Max))
+            return
+        }
+        $hover = if ($e.X -lt $s.Width - $lp.BarW) { $lp.Top + [int][Math]::Floor($e.Y / $lp.RowH) } else { -1 }
+        if ($hover -ge $lp.Items.Count) { $hover = -1 }
+        if ($hover -ne $lp.Hover) { $lp.Hover = $hover; $s.Invalidate() }
+    })
+    $canvas.Add_MouseLeave({ $script:LP.Hover = -1; $script:LP.Canvas.Invalidate() })
+    $canvas.Add_MouseDown({
+        param($s, $e)
+        $lp = $script:LP
+        if ($e.X -ge $s.Width - $lp.BarW -and (Get-LangMetrics).Max -gt 0) {
+            # Scrollbar: drag the thumb, or jump when clicking the track
+            if ($e.Y -lt $lp.ThumbY -or $e.Y -gt $lp.ThumbY + $lp.ThumbH) {
+                $m = Get-LangMetrics
+                $ratio = ($e.Y - $lp.ThumbH / 2) / [Math]::Max(1, ($s.Height - $lp.ThumbH))
+                Set-LangTop ([int][Math]::Round($ratio * $m.Max))
+                $lp.DragOffset = [int]($lp.ThumbH / 2)
+            }
+            else { $lp.DragOffset = $e.Y - $lp.ThumbY }
+            $lp.Drag = $true
+            $s.Invalidate()
+        }
+    })
+    $canvas.Add_MouseUp({
+        param($s, $e)
+        $lp = $script:LP
+        if ($lp.Drag) { $lp.Drag = $false; $s.Invalidate(); return }
+        if ($e.Button -eq 'Left' -and $lp.Hover -ge 0) { $lp.Sel = $lp.Hover; Select-LanguageRow }
+    })
+    $wheel = {
+        param($s, $e)
+        if ($e -is [System.Windows.Forms.HandledMouseEventArgs]) { $e.Handled = $true }
+        $step = if ($e.Delta -gt 0) { -3 } else { 3 }
+        Set-LangTop ($script:LP.Top + $step)
+    }
+    $canvas.Add_MouseWheel($wheel)
+    $search.Add_MouseWheel($wheel)
 
     $search.Add_TextChanged({ Update-LanguageRows $script:LP.Search.Text })
     $pop.Add_KeyDown({
         param($s, $e)
-        $g = $script:LP.Grid
+        $lp = $script:LP
+        $m = Get-LangMetrics
         switch ($e.KeyCode) {
-            'Escape' { $e.Handled = $true; $script:LP.Pop.Close() }
+            'Escape' { $e.Handled = $true; $lp.Pop.Close() }
             'Enter' { $e.Handled = $true; $e.SuppressKeyPress = $true; Select-LanguageRow }
-            'Down' {
-                $e.Handled = $true
-                if ($g.CurrentRow -and $g.CurrentRow.Index -lt $g.RowCount - 1) { $g.CurrentCell = $g.Rows[$g.CurrentRow.Index + 1].Cells[0] }
-            }
-            'Up' {
-                $e.Handled = $true
-                if ($g.CurrentRow -and $g.CurrentRow.Index -gt 0) { $g.CurrentCell = $g.Rows[$g.CurrentRow.Index - 1].Cells[0] }
-            }
+            'Down' { $e.Handled = $true; Set-LangSelection ($lp.Sel + 1) }
+            'Up' { $e.Handled = $true; Set-LangSelection ($lp.Sel - 1) }
+            'PageDown' { $e.Handled = $true; Set-LangSelection ($lp.Sel + $m.Visible) }
+            'PageUp' { $e.Handled = $true; Set-LangSelection ($lp.Sel - $m.Visible) }
         }
-    })
-    $grid.Add_CellClick({ param($s, $e) if ($e.RowIndex -ge 0) { Select-LanguageRow } })
-    # Rounded row highlights: selected = blue, hover = grey (painted per row; cells only draw their text)
-    $grid.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $script:LangHover = -1
-    $grid.Add_RowPrePaint({
-        param($s, $e)
-        $skip = [System.Windows.Forms.DataGridViewPaintParts]::Background -bor
-                [System.Windows.Forms.DataGridViewPaintParts]::SelectionBackground -bor
-                [System.Windows.Forms.DataGridViewPaintParts]::Focus -bor
-                [System.Windows.Forms.DataGridViewPaintParts]::Border
-        $e.PaintParts = $e.PaintParts -band (-bnot $skip)
-        $g = $e.Graphics
-        $w = $s.Columns.GetColumnsWidth([System.Windows.Forms.DataGridViewElementStates]::Visible)
-        $rb = New-Object System.Drawing.Rectangle($e.RowBounds.X, $e.RowBounds.Y, $w, $e.RowBounds.Height)
-        $b = New-Object System.Drawing.SolidBrush($Theme.Panel); $g.FillRectangle($b, $rb); $b.Dispose()
-        $selected = $s.Rows[$e.RowIndex].Selected
-        if ($selected -or $script:LangHover -eq $e.RowIndex) {
-            $g.SmoothingMode = 'AntiAlias'
-            $r = New-Object System.Drawing.RectangleF(($rb.X + 3), ($rb.Y + 2), ($rb.Width - 6), ($rb.Height - 4))
-            $path = New-RoundedPath -Rect $r -Radius 6
-            $fill = if ($selected) { $Theme.Selection } else { $Theme.Header }
-            $b = New-Object System.Drawing.SolidBrush($fill); $g.FillPath($b, $path); $b.Dispose(); $path.Dispose()
-        }
-    })
-    $grid.Add_CellMouseEnter({
-        param($s, $e)
-        if ($e.RowIndex -lt 0 -or $e.RowIndex -ge $s.RowCount) { return }
-        $old = $script:LangHover
-        $script:LangHover = $e.RowIndex
-        if ($old -ge 0 -and $old -lt $s.RowCount) { $s.InvalidateRow($old) }
-        $s.InvalidateRow($e.RowIndex)
-    })
-    $grid.Add_MouseLeave({
-        $old = $script:LangHover
-        $script:LangHover = -1
-        if ($old -ge 0 -and $old -lt $this.RowCount) { $this.InvalidateRow($old) }
     })
     # Non-modal: clicking anywhere else (main window included) deactivates the picker and closes it
     $pop.Add_Deactivate({ if ($script:LP -and $script:LP.Pop -and -not $script:LP.Pop.IsDisposed) { $script:LP.Pop.Close() } })
