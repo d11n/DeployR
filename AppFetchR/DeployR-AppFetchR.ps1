@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.3.1
+    Version     : 1.4.0
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.3.1'
+$AppVersion = '1.4.0'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -1140,6 +1140,8 @@ foreach ($a in @('x64', 'x86', 'arm64')) {
         foreach ($ab in $archButtons) { $ab.Tag.Selected = ($ab.Text -eq $script:Arch); $ab.Invalidate() }
         Save-Settings
         Update-InDeployRColumn
+        Update-InstallerMarks
+        Restart-DetailsPrefetch
     })
     $archControl.Controls.Add($btn)
     $archButtons += $btn
@@ -1252,7 +1254,7 @@ $colCheck.Name = 'Pick'; $colCheck.HeaderText = ''
 $colCheck.AutoSizeMode = 'None'; $colCheck.Width = 46; $colCheck.Resizable = 'False'
 $colCheck.ReadOnly = $true      # toggled by our own click handler (custom-drawn box)
 [void]$gridResults.Columns.Add($colCheck)
-foreach ($c in @(@('Name', 28), @('Vendor', 20), @('Id', 26), @('Version', 12), @('InDeployR', 14))) {
+foreach ($c in @(@('Name', 26), @('Vendor', 18), @('Id', 24), @('Version', 12), @('Type', 10), @('InDeployR', 13))) {
     $col = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
     $col.Name = $c[0]; $col.HeaderText = $c[0].ToUpper(); $col.FillWeight = $c[1]; $col.ReadOnly = $true
     [void]$gridResults.Columns.Add($col)
@@ -1628,14 +1630,27 @@ function Update-InDeployRColumn {
     }
 }
 
-# --- Details loading (background thread job, so the UI never freezes) ---
-$script:DetailsCache = @{}
+# --- Details loading (background thread jobs, so the UI never freezes) ---
+# Details are fetched per result in the background (selected row first) with the same architecture and
+# scope AppFetchR downloads with, so the TYPE column shows what would actually be imported.
+$script:DetailsCache = @{}                                         # key: "<Id>|<arch>"
+$script:DetailsQueue = New-Object System.Collections.Generic.List[string]
 $script:DetailsFor = $null
 $script:DetailsJob = $null
 $script:DetailsJobId = $null
+$script:DetailsJobKey = $null
 $script:CanThread = [bool](Get-Command Start-ThreadJob -ErrorAction SilentlyContinue)
 $detailsTimer = New-Object System.Windows.Forms.Timer
 $detailsTimer.Interval = 200
+
+function Get-DetailsKey { param([string]$Id) return "$Id|$($script:Arch)" }
+function Get-CachedDetails { param([string]$Id) return $script:DetailsCache[(Get-DetailsKey $Id)] }
+
+function Test-ManualOnly {
+    # Installer types AppFetchR cannot turn into a silent DeployR install (msix, appx, zip, portable, msstore, ...)
+    param([string]$Type)
+    return [bool]($Type -and $Type.ToLowerInvariant() -notin 'msi', 'wix', 'inno', 'nullsoft', 'burn', 'exe')
+}
 
 function Show-Details {
     param([string]$Name, [string]$Id, $D)
@@ -1647,7 +1662,7 @@ function Show-Details {
         return
     }
     if (-not $D.Ok) {
-        $detDesc.Text = 'Details unavailable (winget show returned nothing readable - non-English Windows display language?).'
+        $detDesc.Text = "Details unavailable - no $($script:Arch) installer found, or winget output not readable (non-English Windows display language?)."
         foreach ($v in $detValues.Values) { $v.Text = '-'; $v.ForeColor = $Theme.Muted }
         $detLink.Text = '-'; $detLink.Tag = $null
         return
@@ -1671,42 +1686,111 @@ function Update-VendorCell {
     foreach ($r in $gridResults.Rows) { if ($r.Cells['Id'].Value -eq $Id) { $r.Cells['Vendor'].Value = $D.Publisher } }
 }
 
+function Update-InstallerMarks {
+    <#
+      Fills the TYPE column and greys out results whose installer AppFetchR cannot install silently.
+      Already-selected apps of that kind are switched to Manual (and back if the architecture changes).
+      -Id limits the update to one package; without it, all rows are refreshed.
+    #>
+    param([string]$Id)
+    foreach ($r in $gridResults.Rows) {
+        $rid = [string]$r.Cells['Id'].Value
+        if ($Id -and $rid -ne $Id) { continue }
+        $d = Get-CachedDetails $rid
+        $type = if ($d -and $d.Ok) { [string]$d.InstallerType } else { '' }
+        $cell = $r.Cells['Type']
+        if (-not $d) { $cell.Value = '...'; $cell.Style.ForeColor = $Theme.Muted }
+        elseif (-not $type) { $cell.Value = '?'; $cell.Style.ForeColor = $Theme.Muted }
+        else {
+            $cell.Value = $type
+            $cell.Style.ForeColor = if (Test-ManualOnly $type) { $Theme.Err } elseif ($type -eq 'exe') { $Theme.Warn } else { $Theme.Ok }
+        }
+        $blocked = Test-ManualOnly $type
+        $r.Tag = if ($blocked) { 'blocked' } else { $null }
+        $r.DefaultCellStyle.ForeColor = if ($blocked) { $Theme.Muted } else { $Theme.Text }
+        $r.DefaultCellStyle.SelectionForeColor = if ($blocked) { $Theme.Muted } else { $Theme.Text }
+
+        $q = Find-QueueRow -Id $rid
+        if ($q) {
+            if ($blocked -and $q.Cells['Status'].Value -eq 'Pending') {
+                Set-RowStatus $q 'Manual'
+                $q.Cells['Command'].Value = "Installer type '$type' - install manually"
+                $q.Tag = 'auto-manual'
+            }
+            elseif (-not $blocked -and $q.Tag -eq 'auto-manual') {
+                Set-RowStatus $q 'Pending'
+                $q.Cells['Command'].Value = ''
+                $q.Tag = $null
+            }
+        }
+    }
+    Update-ActionButtons
+}
+
 function Start-DetailsJob {
     param([string]$Id)
     $script:DetailsJobId = $Id
+    $script:DetailsJobKey = Get-DetailsKey $Id
     $block = {
-        param($PackageId)
-        & winget.exe show --id $PackageId --exact --source winget --disable-interactivity --accept-source-agreements 2>&1 | Out-String
+        param($PackageId, $Arch)
+        $common = @('show', '--id', $PackageId, '--exact', '--source', 'winget', '--architecture', $Arch,
+            '--disable-interactivity', '--accept-source-agreements')
+        # Same choice as the download: machine scope first, then any scope
+        $out = & winget.exe @common --scope machine 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { $out = & winget.exe @common 2>&1 | Out-String }
+        $out
     }
     if ($script:CanThread) {
-        $script:DetailsJob = Start-ThreadJob -ScriptBlock $block -ArgumentList $Id
+        $script:DetailsJob = Start-ThreadJob -ScriptBlock $block -ArgumentList $Id, $script:Arch
         $detailsTimer.Start()
     }
     else {
-        # Fallback without ThreadJob: synchronous (UI pauses 1-3 s)
-        $d = ConvertFrom-WinGetShow (& $block $Id)
-        $script:DetailsCache[$Id] = $d
+        # Fallback without ThreadJob: synchronous, selected row only (UI pauses 1-3 s)
+        $d = ConvertFrom-WinGetShow (& $block $Id $script:Arch)
+        $script:DetailsCache[$script:DetailsJobKey] = $d
         Update-VendorCell $Id $d
+        Update-InstallerMarks -Id $Id
         if ($script:DetailsFor -eq $Id) { Show-Details $detTitle.Text $Id $d }
     }
 }
 
+function Start-NextDetailsJob {
+    # One job at a time: the selected row first, then the remaining search results in order
+    if ($script:DetailsJob -or -not $script:CanThread) { return }
+    $next = $null
+    if ($script:DetailsFor -and -not (Get-CachedDetails $script:DetailsFor)) { $next = $script:DetailsFor }
+    while (-not $next -and $script:DetailsQueue.Count -gt 0) {
+        $candidate = $script:DetailsQueue[0]
+        $script:DetailsQueue.RemoveAt(0)
+        if (-not (Get-CachedDetails $candidate)) { $next = $candidate }
+    }
+    if ($next) { Start-DetailsJob $next } else { $detailsTimer.Stop() }
+}
+
+function Restart-DetailsPrefetch {
+    $script:DetailsQueue.Clear()
+    foreach ($r in $gridResults.Rows) { $script:DetailsQueue.Add([string]$r.Cells['Id'].Value) }
+    Start-NextDetailsJob
+}
+
 $detailsTimer.Add_Tick({
     $job = $script:DetailsJob
-    if (-not $job) { $detailsTimer.Stop(); return }
+    if (-not $job) { Start-NextDetailsJob; return }
     if ($job.State -notin 'Completed', 'Failed', 'Stopped') { return }
     $text = try { Receive-Job $job -ErrorAction SilentlyContinue | Out-String } catch { '' }
     Remove-Job $job -Force -ErrorAction SilentlyContinue
     $id = $script:DetailsJobId
+    $key = $script:DetailsJobKey
     $script:DetailsJob = $null
-    $detailsTimer.Stop()
     $d = ConvertFrom-WinGetShow $text
-    $script:DetailsCache[$id] = $d
-    Update-VendorCell $id $d
-    if ($script:DetailsFor -eq $id) { Show-Details $detTitle.Text $id $d }
-    elseif ($script:DetailsFor -and -not $script:DetailsCache.ContainsKey($script:DetailsFor)) {
-        Start-DetailsJob $script:DetailsFor   # user moved on while loading - fetch the latest selection
+    $script:DetailsCache[$key] = $d
+    if ($key -eq (Get-DetailsKey $id)) {
+        # Result still matches the selected architecture
+        Update-VendorCell $id $d
+        Update-InstallerMarks -Id $id
+        if ($script:DetailsFor -eq $id) { Show-Details $detTitle.Text $id $d }
     }
+    Start-NextDetailsJob
 })
 
 $gridResults.Add_SelectionChanged({
@@ -1715,9 +1799,10 @@ $gridResults.Add_SelectionChanged({
     $id = [string]$row.Cells['Id'].Value
     $name = [string]$row.Cells['Name'].Value
     $script:DetailsFor = $id
-    if ($script:DetailsCache.ContainsKey($id)) { Show-Details $name $id $script:DetailsCache[$id]; return }
+    $cached = Get-CachedDetails $id
+    if ($cached) { Show-Details $name $id $cached; return }
     Show-Details $name $id $null
-    if (-not $script:DetailsJob) { Start-DetailsJob $id }
+    if ($script:CanThread) { Start-NextDetailsJob } elseif (-not $script:DetailsJob) { Start-DetailsJob $id }
 })
 
 # ---------------------------------------------------------------------------
@@ -1766,10 +1851,13 @@ function Show-SearchResults {
     foreach ($pkg in $Found) {
         $isQueued = [bool](Find-QueueRow -Id $pkg.Id)
         # Vendor: real publisher if already loaded, otherwise the publisher part of the winget Id
-        $vendor = if ($script:DetailsCache[$pkg.Id].Publisher) { $script:DetailsCache[$pkg.Id].Publisher } else { ($pkg.Id -split '\.')[0] }
-        [void]$gridResults.Rows.Add($isQueued, $pkg.Name, $vendor, $pkg.Id, $pkg.Version, '')
+        $cached = Get-CachedDetails $pkg.Id
+        $vendor = if ($cached -and $cached.Publisher) { $cached.Publisher } else { ($pkg.Id -split '\.')[0] }
+        [void]$gridResults.Rows.Add($isQueued, $pkg.Name, $vendor, $pkg.Id, $pkg.Version, '...', '')
     }
     Update-InDeployRColumn
+    Update-InstallerMarks
+    Restart-DetailsPrefetch
     Set-GridHint $gridResults "No apps found for '$Query'"
     $hintConn = if ($script:Connected) { '' } else { ' Connect to DeployR to see which apps are already imported.' }
     Set-Status "$($Found.Count) result(s). Click a row for details; tick, double-click or press Space to select.$hintConn"
@@ -1843,7 +1931,17 @@ $gridResults.Add_CellPainting({
     $path = New-RoundedPath -Rect $rect -Radius 5
     $checked = ($e.Value -eq $true)
     $hover = ($script:HoverPickRow -eq $e.RowIndex)
-    if ($checked) {
+    $blocked = ($s.Rows[$e.RowIndex].Tag -eq 'blocked')
+    if ($blocked -and -not $checked) {
+        # Not selectable: dim box with a dash
+        $brush = New-Object System.Drawing.SolidBrush($Theme.Panel)
+        $g.FillPath($brush, $path); $brush.Dispose()
+        $pen = New-Object System.Drawing.Pen($Theme.Header, 1.5)
+        $g.DrawPath($pen, $path); $pen.Dispose()
+        $pen = New-Object System.Drawing.Pen($Theme.Border, 2)
+        $g.DrawLine($pen, [float]($x + 5), [float]($y + 9), [float]($x + 13), [float]($y + 9)); $pen.Dispose()
+    }
+    elseif ($checked) {
         $brush = New-Object System.Drawing.SolidBrush($(if ($hover) { $Theme.AccentHov } else { $Theme.Accent }))
         $g.FillPath($brush, $path); $brush.Dispose()
         $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 2)
@@ -1883,7 +1981,13 @@ $gridResults.Add_CellMouseLeave({
 function Switch-Pick {
     param([int]$RowIndex)
     if ($RowIndex -lt 0 -or $RowIndex -ge $gridResults.RowCount) { return }
-    $cell = $gridResults.Rows[$RowIndex].Cells['Pick']
+    $row = $gridResults.Rows[$RowIndex]
+    $cell = $row.Cells['Pick']
+    if ($row.Tag -eq 'blocked' -and -not ($cell.Value -eq $true)) {
+        Set-Status ("$($row.Cells['Name'].Value) uses a '$($row.Cells['Type'].Value)' installer, which AppFetchR can't install silently - " +
+            'it cannot be selected. Add it to DeployR manually if you need it.') $Theme.Warn
+        return
+    }
     $cell.Value = -not ($cell.Value -eq $true)     # fires CellValueChanged -> queue update
 }
 # Click the box (anywhere in the cell) to toggle; double-click a row or press Space too
@@ -1909,6 +2013,7 @@ $gridResults.Add_CellValueChanged({
         $i = $gridQueue.Rows.Add($row.Cells['Name'].Value, $id, $row.Cells['Version'].Value, '', '', '')
         Set-RowStatus $gridQueue.Rows[$i] 'Pending'
         Update-TargetColumn
+        Update-InstallerMarks -Id $id
         $gridQueue.ClearSelection()
         Update-ActionButtons
     }

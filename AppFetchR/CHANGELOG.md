@@ -4,6 +4,13 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.4.0
+- New **TYPE** column in the search results: the installer type AppFetchR would download, for the selected architecture and machine scope. Green = automatic silent install, amber = exe (works only if the manifest has a Silent switch), red = manual only.
+- Details for all results are now loaded in the background, one at a time, with the selected row first. Vendor and type fill in while you browse.
+- Apps whose installer can't be installed silently (msix, appx, zip, portable, Microsoft Store) are greyed out, their checkbox shows a dash, and they can't be ticked. The status line explains why.
+- If such an app was already selected before its type was known, it is set to **Manual** in Selected apps. If changing the architecture makes it installable, it goes back to **Pending**.
+- `winget show` now uses the same architecture and scope as the download, so the details panel matches what would be imported.
+
 ## 1.3.1
 - winget search runs in the background. The window stays responsive (no more frozen or disappearing mouse pointer), and an animated spinner with "Searching winget for '…'" is shown in the results while it runs. The Search button is disabled until the search finishes.
 
