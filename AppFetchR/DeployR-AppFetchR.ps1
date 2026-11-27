@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.4.2
+    Version     : 1.5.0
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.4.2'
+$AppVersion = '1.5.0'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -669,16 +669,17 @@ function Get-DeployRAppInfo {
     <#
       Builds the DeployR display name and descriptions from the downloaded winget manifest
       (language-independent, always available after download).
-        DisplayName        : "<Name> <arch> <version>"   e.g. "7-Zip x64 26.06" (arch omitted when neutral)
+        DisplayName        : "<Name> <arch> [<locale>] <version>"   e.g. "7-Zip x64 26.06", "Foo x64 de-DE 1.0"
+                             (arch omitted when neutral; locale only when a language-specific installer was used)
         ItemDescription    : short description + publisher + licence + homepage + winget Id (max 500 chars)
         VersionDescription : "<DisplayName> - <installer type> installer, imported from winget"
     #>
-    param([string]$Name, [string]$Version, [string]$Id, $Manifest, $Installer, [string]$InstallerType)
+    param([string]$Name, [string]$Version, [string]$Id, $Manifest, $Installer, [string]$InstallerType, [string]$Locale)
     $clean = { param($t) if ($t) { ([string]$t -replace '\s+', ' ').Trim() } else { '' } }
 
     $arch = & $clean (Get-ManifestValue -Installer $Installer -Manifest $Manifest -Key 'Architecture')
     $archLabel = if ($arch -and $arch -ne 'neutral') { $arch } else { '' }
-    $displayName = (@($Name, $archLabel, $Version) | Where-Object { $_ }) -join ' '
+    $displayName = (@($Name, $archLabel, $Locale, $Version) | Where-Object { $_ }) -join ' '
 
     $summary = & $clean (Get-ManifestValue -Installer $null -Manifest $Manifest -Key 'ShortDescription')
     if (-not $summary) { $summary = & $clean (Get-ManifestValue -Installer $null -Manifest $Manifest -Key 'Description') }
@@ -716,8 +717,10 @@ function Get-SafeFolderName {
 }
 
 function Get-TargetFolder {
-    param([string]$Root, [string]$AppName, [string]$Version)
-    return Join-Path (Join-Path $Root (Get-SafeFolderName $AppName)) (Get-SafeFolderName $Version)
+    # <root>\<App>\<Version>, or <root>\<App>\<Version>_<locale> when a language is selected
+    param([string]$Root, [string]$AppName, [string]$Version, [string]$Locale)
+    $leaf = if ($Locale) { "${Version}_$Locale" } else { $Version }
+    return Join-Path (Join-Path $Root (Get-SafeFolderName $AppName)) (Get-SafeFolderName $leaf)
 }
 
 
@@ -983,7 +986,7 @@ function Add-SlimScrollBar {
 # ---------------------------------------------------------------------------
 # Settings (only validated values are saved)
 # ---------------------------------------------------------------------------
-$settings = @{ SourceRoot = ''; DeployRModulePath = ''; Architecture = 'x64' }
+$settings = @{ SourceRoot = ''; DeployRModulePath = ''; Architecture = 'x64'; Language = '' }
 if (Test-Path -LiteralPath $SettingsPath) {
     try {
         $saved = Get-Content -LiteralPath $SettingsPath -Raw | ConvertFrom-Json -AsHashtable
@@ -1001,6 +1004,7 @@ function Save-Settings {
             SourceRoot        = if ($script:ValidRoot) { $script:ValidRoot } else { $settings.SourceRoot }
             DeployRModulePath = if ($script:ValidModulePath) { $script:ValidModulePath } else { $settings.DeployRModulePath }
             Architecture      = $script:Arch
+            Language          = $script:Locale
         }
         $data | ConvertTo-Json | Set-Content -LiteralPath $SettingsPath -Encoding UTF8
     }
@@ -1118,7 +1122,7 @@ $labelConn.AutoEllipsis = $true
 $form.Controls.Add($labelConn)
 
 # Architecture: one joined segmented control (custom-drawn)
-$labelArch = New-ThemedLabel -Text 'ARCHITECTURE' -X 738 -Y 146 -W 334
+$labelArch = New-ThemedLabel -Text 'ARCHITECTURE' -X 738 -Y 146 -W 214
 $labelArch.Anchor = $anchorTR
 $form.Controls.Add($labelArch)
 $script:Arch = if ($settings.Architecture -in 'x64', 'x86', 'arm64') { $settings.Architecture } else { 'x64' }
@@ -1126,11 +1130,11 @@ $script:Arch = if ($settings.Architecture -in 'x64', 'x86', 'arm64') { $settings
 # (the container moves with the search row and disables all three during an import)
 $archControl = New-Object System.Windows.Forms.Panel
 $archControl.Location = New-Object System.Drawing.Point(738, 168)
-$archControl.Size = New-Object System.Drawing.Size(334, 34)
+$archControl.Size = New-Object System.Drawing.Size(214, 34)
 $archControl.Anchor = $anchorTR
 $archControl.BackColor = $Theme.Bg
 $archButtons = @()
-$archW = [int]((334 - 16) / 3)      # 3 buttons, 8 px gaps
+$archW = [int]((214 - 16) / 3)      # 3 buttons, 8 px gaps
 $archX = 0
 foreach ($a in @('x64', 'x86', 'arm64')) {
     $btn = New-ThemedButton -Text $a -X $archX -Y 0 -W $archW
@@ -1153,6 +1157,21 @@ foreach ($a in @('x64', 'x86', 'arm64')) {
     $archX += $archW + 8
 }
 $form.Controls.Add($archControl)
+
+# Language: dropdown-style button opening a searchable dark picker (BCP47 codes from Windows' culture list)
+$script:Locale = [string]$settings.Language
+$labelLang = New-ThemedLabel -Text 'LANGUAGE' -X 960 -Y 146 -W 112
+$labelLang.Anchor = $anchorTR
+$form.Controls.Add($labelLang)
+$buttonLang = New-ThemedButton -Text '' -X 960 -Y 168 -W 112
+$buttonLang.Anchor = $anchorTR
+$form.Controls.Add($buttonLang)
+function Update-LanguageButton {
+    $label = if ($script:Locale) { $script:Locale } else { 'Default' }
+    $buttonLang.Text = "$label  $([char]0x25BE)"
+    $buttonLang.Invalidate()
+}
+Update-LanguageButton
 
 # --- Setup: collapsed summary strip  <->  expanded fields ---
 # Collapsed summary: two separate bars (module | source root) inside a transparent row
@@ -1508,7 +1527,7 @@ function Update-TargetColumn {
     $root = if ($script:ValidRoot) { $script:ValidRoot } else { Get-CleanPath $textRoot.Text }
     foreach ($row in $gridQueue.Rows) {
         if ($row.Cells['Status'].Value -in 'Pending', 'Failed') {
-            $row.Cells['Target'].Value = if ($root) { Get-TargetFolder -Root $root -AppName $row.Cells['Name'].Value -Version $row.Cells['Version'].Value } else { '(set the source root)' }
+            $row.Cells['Target'].Value = if ($root) { Get-TargetFolder -Root $root -AppName $row.Cells['Name'].Value -Version $row.Cells['Version'].Value -Locale $script:Locale } else { '(set the source root)' }
         }
     }
 }
@@ -1570,6 +1589,8 @@ function Set-SetupMode {
     $textSearch.Tag.Top = 168 + $offset
     $buttonSearch.Top = 168 + $offset
     $archControl.Top = 168 + $offset
+    $labelLang.Top = 146 + $offset
+    $buttonLang.Top = 168 + $offset
     foreach ($box in @($resultsBox, $detailsBox)) {
         $box.Top = 212 + $offset
         $box.Height = 260 - $offset
@@ -1629,8 +1650,9 @@ function Get-InDeployRState {
     param([string]$Name, [string]$Version)
     if (-not $script:Connected) { return $null }
     $exact = @("$Name $($script:Arch) $Version", "$Name $Version")
+    if ($script:Locale) { $exact += "$Name $($script:Arch) $($script:Locale) $Version"; $exact += "$Name $($script:Locale) $Version" }
     if ($script:DeployRNames | Where-Object { $_ -in $exact }) { return @{ Text = 'Yes'; Color = $Theme.Ok } }
-    $pattern = '^' + [regex]::Escape($Name) + '( (x64|x86|arm64|arm))? [^ ]+$'
+    $pattern = '^' + [regex]::Escape($Name) + '( (x64|x86|arm64|arm))?( [a-z]{2,3}(-[A-Za-z0-9]+)*)? [^ ]+$'
     if ($script:DeployRNames | Where-Object { $_ -match $pattern -or $_ -eq $Name }) { return @{ Text = 'Older version'; Color = $Theme.Warn } }
     return @{ Text = '-'; Color = $Theme.Muted }
 }
@@ -1657,7 +1679,7 @@ $script:CanThread = [bool](Get-Command Start-ThreadJob -ErrorAction SilentlyCont
 $detailsTimer = New-Object System.Windows.Forms.Timer
 $detailsTimer.Interval = 200
 
-function Get-DetailsKey { param([string]$Id) return "$Id|$($script:Arch)" }
+function Get-DetailsKey { param([string]$Id) return "$Id|$($script:Arch)|$($script:Locale)" }
 function Get-CachedDetails { param([string]$Id) return $script:DetailsCache[(Get-DetailsKey $Id)] }
 
 function Test-ManualOnly {
@@ -1749,21 +1771,26 @@ function Start-DetailsJob {
     $script:DetailsJobId = $Id
     $script:DetailsJobKey = Get-DetailsKey $Id
     $block = {
-        param($PackageId, $Arch)
+        param($PackageId, $Arch, $Locale)
         $common = @('show', '--id', $PackageId, '--exact', '--source', 'winget', '--architecture', $Arch,
             '--disable-interactivity', '--accept-source-agreements')
-        # Same choice as the download: machine scope first, then any scope
-        $out = & winget.exe @common --scope machine 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) { $out = & winget.exe @common 2>&1 | Out-String }
+        # Same order as the download: [locale +] machine scope, [locale], machine scope, any
+        $attempts = @()
+        if ($Locale) { $attempts += , @('--scope', 'machine', '--locale', $Locale); $attempts += , @('--locale', $Locale) }
+        $attempts += , @('--scope', 'machine'); $attempts += , @()
+        foreach ($extra in $attempts) {
+            $out = & winget.exe @common @extra 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0) { break }
+        }
         $out
     }
     if ($script:CanThread) {
-        $script:DetailsJob = Start-ThreadJob -ScriptBlock $block -ArgumentList $Id, $script:Arch
+        $script:DetailsJob = Start-ThreadJob -ScriptBlock $block -ArgumentList $Id, $script:Arch, $script:Locale
         $detailsTimer.Start()
     }
     else {
         # Fallback without ThreadJob: synchronous, selected row only (UI pauses 1-3 s)
-        $d = ConvertFrom-WinGetShow (& $block $Id $script:Arch)
+        $d = ConvertFrom-WinGetShow (& $block $Id $script:Arch $script:Locale)
         $script:DetailsCache[$script:DetailsJobKey] = $d
         Update-VendorCell $Id $d
         Update-InstallerMarks -Id $Id
@@ -2051,6 +2078,135 @@ $buttonRemove.Add_Click({
     }
 })
 
+# --- Language picker: dark popup with search box + slim-scrolling list ---
+$script:LanguageList = $null
+function Get-LanguageList {
+    if (-not $script:LanguageList) {
+        $list = New-Object System.Collections.Generic.List[object]
+        $list.Add([pscustomobject]@{ Code = ''; Name = "Default - the installer's own language (usually multilingual)" })
+        [System.Globalization.CultureInfo]::GetCultures([System.Globalization.CultureTypes]::SpecificCultures) |
+            Where-Object { $_.Name } | Sort-Object Name |
+            ForEach-Object { $list.Add([pscustomobject]@{ Code = $_.Name; Name = $_.EnglishName }) }
+        $script:LanguageList = $list
+    }
+    return $script:LanguageList
+}
+
+function Set-AppLanguage {
+    param([string]$Code)
+    if ($Code -eq $script:Locale) { return }
+    $script:Locale = $Code
+    Update-LanguageButton
+    Save-Settings
+    Update-TargetColumn
+    Update-InDeployRColumn
+    $shown = if ($Code) { $Code } else { 'Default' }
+    Write-Log "Language set to $shown. Apps without a $shown installer use their default installer."
+    if ($script:HiddenCount -and $textSearch.Text.Trim() -and -not $script:SearchJob) { & $doSearch }
+    else { Update-InstallerMarks; Restart-DetailsPrefetch }
+}
+
+function Update-LanguageRows {
+    # Filters the picker list by code or English name; keeps the current language highlighted
+    param([string]$Filter)
+    $grid = $script:LP.Grid
+    $grid.Rows.Clear()
+    $f = $Filter.Trim()
+    foreach ($l in (Get-LanguageList)) {
+        if (-not $f -or $l.Code -like "*$f*" -or $l.Name -like "*$f*" -or (-not $l.Code -and 'default' -like "*$f*")) {
+            $i = $grid.Rows.Add($(if ($l.Code) { $l.Code } else { 'Default' }), $l.Name)
+            $grid.Rows[$i].Tag = $l.Code
+            if ($l.Code -eq $script:Locale) { $grid.Rows[$i].Cells['Code'].Style.ForeColor = $Theme.Accent }
+        }
+    }
+    $sel = $null
+    foreach ($r in $grid.Rows) { if ($r.Tag -eq $script:Locale) { $sel = $r; break } }
+    if (-not $sel -and $grid.RowCount) { $sel = $grid.Rows[0] }
+    if ($sel) { $grid.CurrentCell = $sel.Cells[0]; Set-GridFirstRow -Grid $grid -Index ($sel.Index - 3) }
+}
+
+function Select-LanguageRow {
+    $grid = $script:LP.Grid
+    if ($grid.CurrentRow) {
+        $script:LP.Pop.Tag = [string]$grid.CurrentRow.Tag
+        $script:LP.Pop.DialogResult = 'OK'
+        $script:LP.Pop.Close()
+    }
+}
+
+function Show-LanguagePicker {
+    $pop = New-Object System.Windows.Forms.Form
+    $pop.FormBorderStyle = 'None'
+    $pop.ShowInTaskbar = $false
+    $pop.StartPosition = 'Manual'
+    $pop.BackColor = $Theme.Border            # 1 px border around the panel
+    $pop.Padding = New-Object System.Windows.Forms.Padding(1)
+    $pop.Size = New-Object System.Drawing.Size(320, 360)
+    $pop.KeyPreview = $true
+    $pop.Font = $FontNormal
+    $screenPt = $buttonLang.PointToScreen((New-Object System.Drawing.Point(($buttonLang.Width - 320), ($buttonLang.Height + 4))))
+    $pop.Location = $screenPt
+
+    $inner = New-Object System.Windows.Forms.Panel
+    $inner.Dock = 'Fill'
+    $inner.BackColor = $Theme.Panel
+    $pop.Controls.Add($inner)
+
+    $search = New-ThemedTextBox -X 10 -Y 10 -W 298 -Parent $inner
+    $search.PlaceholderText = 'Search language or code, e.g. latv, de-DE'
+
+    $holder = New-Object System.Windows.Forms.Panel
+    $holder.Location = New-Object System.Drawing.Point(6, 52)
+    $holder.Size = New-Object System.Drawing.Size(306, 298)
+    $holder.BackColor = $Theme.Panel
+    $inner.Controls.Add($holder)
+
+    $grid = New-Object System.Windows.Forms.DataGridView
+    Set-GridTheme $grid
+    $grid.ColumnHeadersVisible = $false
+    $grid.ReadOnly = $true
+    $grid.MultiSelect = $false
+    $grid.CellBorderStyle = 'None'
+    $grid.AlternatingRowsDefaultCellStyle.BackColor = $Theme.Panel
+    $grid.Dock = 'Fill'
+    $cCode = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
+    $cCode.Name = 'Code'; $cCode.FillWeight = 28
+    $cName = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
+    $cName.Name = 'Lang'; $cName.FillWeight = 72
+    $cName.DefaultCellStyle.ForeColor = $Theme.Muted
+    [void]$grid.Columns.Add($cCode); [void]$grid.Columns.Add($cName)
+    $holder.Controls.Add($grid)
+    Add-SlimScrollBar $grid
+
+    # Handlers below use $script:LP (not locals) so they work however PowerShell scopes event handlers
+    $script:LP = @{ Pop = $pop; Grid = $grid; Search = $search }
+
+    $search.Add_TextChanged({ Update-LanguageRows $script:LP.Search.Text })
+    $pop.Add_KeyDown({
+        param($s, $e)
+        $g = $script:LP.Grid
+        switch ($e.KeyCode) {
+            'Escape' { $e.Handled = $true; $script:LP.Pop.Close() }
+            'Enter' { $e.Handled = $true; $e.SuppressKeyPress = $true; Select-LanguageRow }
+            'Down' {
+                $e.Handled = $true
+                if ($g.CurrentRow -and $g.CurrentRow.Index -lt $g.RowCount - 1) { $g.CurrentCell = $g.Rows[$g.CurrentRow.Index + 1].Cells[0] }
+            }
+            'Up' {
+                $e.Handled = $true
+                if ($g.CurrentRow -and $g.CurrentRow.Index -gt 0) { $g.CurrentCell = $g.Rows[$g.CurrentRow.Index - 1].Cells[0] }
+            }
+        }
+    })
+    $grid.Add_CellClick({ param($s, $e) if ($e.RowIndex -ge 0) { Select-LanguageRow } })
+    $pop.Add_Deactivate({ if ($script:LP.Pop.DialogResult -ne 'OK') { $script:LP.Pop.Close() } })
+    $pop.Add_Shown({ Update-LanguageRows ''; $script:LP.Search.Focus() })
+
+    if ($pop.ShowDialog($form) -eq 'OK') { Set-AppLanguage $pop.Tag }
+    $pop.Dispose()
+}
+$buttonLang.Add_Click({ Show-LanguagePicker })
+
 # Connect / passcode
 $buttonConnect.Add_Click({ [void](Connect-AppFetchR) })
 $textPass.Add_KeyDown({ if ($_.KeyCode -eq 'Enter') { $_.SuppressKeyPress = $true; [void](Connect-AppFetchR) } })
@@ -2113,8 +2269,9 @@ $buttonRun.Add_Click({
         }
     }
     $arch = $script:Arch
+    $locale = $script:Locale
 
-    $controls = @($buttonRun, $buttonSearch, $buttonRemove, $buttonBrowse, $buttonModuleBrowse, $buttonSetup, $buttonConnect, $archControl)
+    $controls = @($buttonRun, $buttonSearch, $buttonRemove, $buttonBrowse, $buttonModuleBrowse, $buttonSetup, $buttonConnect, $archControl, $buttonLang)
     foreach ($ctl in $controls) { $ctl.Enabled = $false }
     $script:Busy = $true
     try {
@@ -2151,17 +2308,25 @@ $buttonRun.Add_Click({
                 else {
                     New-Item -ItemType Directory -Path $pkgDir -Force | Out-Null
                     Write-Log "$name ${version}: winget download -> $pkgDir"
-                    $out = & winget.exe download --id $id --exact --version $version --source winget `
-                        --architecture $arch --scope machine --download-directory $pkgDir `
-                        --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | Out-String
-                    if ($LASTEXITCODE -ne 0) {
-                        # Some packages have no machine-scope installer; retry without --scope
-                        Write-Log "$name ${version}: retry without --scope (exit $LASTEXITCODE)"
-                        $out = & winget.exe download --id $id --exact --version $version --source winget `
-                            --architecture $arch --download-directory $pkgDir `
-                            --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | Out-String
-                        if ($LASTEXITCODE -ne 0) { throw "winget download failed (exit $LASTEXITCODE): $out" }
+                    $dlBase = @('download', '--id', $id, '--exact', '--version', $version, '--source', 'winget',
+                        '--architecture', $arch, '--download-directory', $pkgDir,
+                        '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+                    # Order: [language +] machine scope, [language], machine scope, any scope
+                    $attempts = @()
+                    if ($locale) {
+                        $attempts += , @{ Args = @('--scope', 'machine', '--locale', $locale); Text = "$locale, machine scope" }
+                        $attempts += , @{ Args = @('--locale', $locale); Text = "$locale, any scope" }
                     }
+                    $attempts += , @{ Args = @('--scope', 'machine'); Text = 'default language, machine scope' }
+                    $attempts += , @{ Args = @(); Text = 'default language, any scope' }
+                    $ok = $false
+                    foreach ($attempt in $attempts) {
+                        $extra = $attempt.Args
+                        $out = & winget.exe @dlBase @extra 2>&1 | Out-String
+                        if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+                        Write-Log "$name ${version}: no installer for $($attempt.Text) (exit $LASTEXITCODE) - trying next option"
+                    }
+                    if (-not $ok) { throw "winget download failed (exit $LASTEXITCODE): $out" }
                 }
 
                 $manifestFile = Get-ChildItem -LiteralPath $pkgDir -File -Filter '*.yaml' | Select-Object -First 1
@@ -2194,7 +2359,13 @@ $buttonRun.Add_Click({
                 Write-Log "$name ${version}: [$type] $($result.Command)"
 
                 # 4. DeployR - one Content Item per "<Name> <arch> <version>"; never overwrite
-                $info = Get-DeployRAppInfo -Name $name -Version $version -Id $id -Manifest $manifest -Installer $installer -InstallerType $type
+                $instLocale = [string](Get-ManifestValue -Installer $installer -Manifest $manifest -Key 'InstallerLocale')
+                $nameLocale = ''
+                if ($locale) {
+                    if ($instLocale -and ($instLocale -eq $locale -or $instLocale.Split('-')[0] -eq $locale.Split('-')[0])) { $nameLocale = $instLocale }
+                    else { Write-Log "$name ${version}: no $locale installer in winget - imported the default (multilingual) installer" }
+                }
+                $info = Get-DeployRAppInfo -Name $name -Version $version -Id $id -Manifest $manifest -Installer $installer -InstallerType $type -Locale $nameLocale
                 $appName = $info.DisplayName
                 Set-RowStatus $row 'Uploading'
                 Set-Status "$counter Uploading $appName to DeployR..." $Theme.Accent
