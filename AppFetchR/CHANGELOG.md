@@ -2,6 +2,8 @@
 
 All notable changes to **DeployR AppFetchR**.
 
+Versions below 1.0.0 were internal development builds and were not published.
+
 ## 1.2.3
 - Action bar alignment: the status text, progress bar and the **Remove selected** / **Add to DeployR** buttons now share one vertical centre line. During an import the status text sits on the left and a slimmer 6 px progress bar to its right, instead of text above a bar.
 
@@ -39,6 +41,7 @@ All notable changes to **DeployR AppFetchR**.
 - Selected apps cannot be removed while an import is running.
 
 ## 1.0.0 — Initial release
+First stable release. It brings the 0.x development work together:
 - winget search with a vendor column and an app details panel (publisher, description, licence, homepage, installer type, silent-install prediction).
 - Multi-select with custom rounded checkboxes. Space or double-click toggles a row.
 - Download, SHA256 verification and silent command generation per app.
@@ -47,3 +50,57 @@ All notable changes to **DeployR AppFetchR**.
 - Validated, remembered DeployR.Utility path (auto-discovered) and application source root.
 - Startup checks for the required modules and winget 1.8+, with optional install.
 - Dark UniFi-style theme: rounded buttons, fields and panels, slim scrollbars, progress bar and activity log.
+
+## 0.9.0 — Naming, descriptions and documentation
+- DeployR content items are named `<Name> <arch> <version>` (e.g. `7-Zip x64 26.06`). The architecture comes from the installer that was actually downloaded.
+- Item descriptions are built from the winget manifest (short description, publisher, licence, homepage, winget Id) instead of just the winget Id.
+- Version descriptions show the installer type and that the item was imported from winget.
+- A guard stops an x86 download from being reused when x64 is selected (and vice versa).
+- Full comment-based help (`Get-Help`): synopsis, description, example and notes.
+
+## 0.8.0 — Import progress
+- Progress bar that fills per app and per step (download, verify, upload).
+- Per-app counter in the status line (`[2/4] Downloading ...`) and a summary at the end (`Finished: 3 of 4 added, 1 failed`).
+- The progress bar turns green, amber or red depending on the result.
+
+## 0.7.0 — Layout clean-up
+- All buttons share the same 34 px height as the input fields.
+- Action bar: status on the left, **Remove selected** and **Add to DeployR** on the right.
+- Consistent upper-case section labels, a counter on **SELECTED APPS**, and an **ACTIVITY LOG** label.
+
+## 0.6.0 — Custom checkboxes
+- Larger rounded checkboxes in the theme colours, with a white tick and hover effect.
+- The whole checkbox cell is clickable; double-click a row or press Space to toggle.
+
+## 0.5.0 — Details, validation and scrollbars
+- Vendor column in the search results and an app details panel (publisher, description, licence, homepage, installer type, silent-install prediction), loaded in the background so the UI does not freeze.
+- Custom slim scrollbars for all tables. The activity log became a table, so it uses the same scrollbar.
+- The DeployR.Utility module path is set in the UI, found automatically, checked (the module loads and has the required cmdlets) and remembered.
+- Strict application source root checks: full path, available drive or share, no system folders, no reserved names, path length limit, write test.
+
+## 0.4.0 — Rounded design
+- Owner-drawn rounded buttons, input fields and panels with smooth edges.
+- Architecture chosen with toggle buttons instead of a dropdown.
+- Main button renamed to **Add to DeployR**.
+
+## 0.3.0 — AppFetchR identity and dark theme
+- Project named **DeployR AppFetchR**.
+- Dark, UniFi-style theme with muted accents, dark dialogs and a dark title bar.
+- Application source root setting; downloads go to `<root>\<App name>\<Version>`.
+- Source root and architecture are remembered between runs; the passcode never is.
+
+## 0.2.0 — Dependency checks
+- At startup, checks the Microsoft.WinGet.Client and powershell-yaml modules and offers to install missing ones (current user scope).
+- Checks winget itself (1.8 or later is needed for `winget download`) and offers to install or update it with `Repair-WinGetPackageManager`.
+- Clear error dialogs instead of console errors when a requirement is missing.
+
+## 0.1.0 — First working prototype
+- PowerShell 7 Windows Forms GUI: search the winget catalog (`Find-WinGetPackage`), tick apps, and collect them in a **Selected apps** list that survives new searches.
+- For each selected app:
+  - `winget download` of the installer and manifest
+  - SHA256 check against the manifest
+  - a silent install command built from the installer type (msi, wix, inno, nullsoft, burn, exe with a Silent switch)
+  - creation of a DeployR Application content item with an active version through the DeployR.Utility module
+- Existing DeployR items are never overwritten; a new version can be added instead.
+- Installers without a predictable silent install are marked **Manual** and skipped.
+
