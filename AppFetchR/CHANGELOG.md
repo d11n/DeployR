@@ -4,6 +4,11 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.4.1
+- Shorter status messages that fit the status line. For example, `100 result(s) - click a row for details, tick to select.` and `Not selectable: <app> (msix - no silent install)`.
+- Hovering over the status line shows the full text.
+- The full explanation for a non-selectable app is also written to the activity log.
+
 ## 1.4.0
 - New **TYPE** column in the search results: the installer type AppFetchR would download, for the selected architecture and machine scope. Green = automatic silent install, amber = exe (works only if the manifest has a Silent switch), red = manual only.
 - Details for all results are now loaded in the background, one at a time, with the selected row first. Vendor and type fill in while you browse.

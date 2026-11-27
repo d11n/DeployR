@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.4.0
+    Version     : 1.4.1
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.4.0'
+$AppVersion = '1.4.1'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -1450,10 +1450,19 @@ function Write-Log {
     [System.Windows.Forms.Application]::DoEvents()
 }
 
+$statusTip = New-Object System.Windows.Forms.ToolTip
+$statusTip.InitialDelay = 300
+$statusTip.AutoPopDelay = 20000
 function Set-Status {
-    param([string]$Text, $Color = $Theme.Muted)
+    <#
+      Status line next to the buttons. Long texts are cut with "..." - hovering shows the full text,
+      and -Log also writes it to the activity log.
+    #>
+    param([string]$Text, $Color = $Theme.Muted, [switch]$Log)
     $labelStatus.Text = $Text
     $labelStatus.ForeColor = $Color
+    $statusTip.SetToolTip($labelStatus, $Text)
+    if ($Log) { Write-Log $Text }
     [System.Windows.Forms.Application]::DoEvents()
 }
 
@@ -1859,8 +1868,8 @@ function Show-SearchResults {
     Update-InstallerMarks
     Restart-DetailsPrefetch
     Set-GridHint $gridResults "No apps found for '$Query'"
-    $hintConn = if ($script:Connected) { '' } else { ' Connect to DeployR to see which apps are already imported.' }
-    Set-Status "$($Found.Count) result(s). Click a row for details; tick, double-click or press Space to select.$hintConn"
+    # Short on purpose (fits the status line); "not connected" is already shown under the passcode field
+    Set-Status "$($Found.Count) result(s) - click a row for details, tick to select."
 }
 
 function Show-SearchError {
@@ -1984,8 +1993,10 @@ function Switch-Pick {
     $row = $gridResults.Rows[$RowIndex]
     $cell = $row.Cells['Pick']
     if ($row.Tag -eq 'blocked' -and -not ($cell.Value -eq $true)) {
-        Set-Status ("$($row.Cells['Name'].Value) uses a '$($row.Cells['Type'].Value)' installer, which AppFetchR can't install silently - " +
-            'it cannot be selected. Add it to DeployR manually if you need it.') $Theme.Warn
+        Set-Status "Not selectable: $($row.Cells['Name'].Value) ($($row.Cells['Type'].Value) - no silent install)" $Theme.Warn
+        $msg = "$($row.Cells['Name'].Value) uses a '$($row.Cells['Type'].Value)' installer, which AppFetchR cannot install silently, " +
+        'so it cannot be selected. Add it to DeployR manually if you need it.'
+        if ($msg -ne $script:LastBlockedMessage) { Write-Log $msg; $script:LastBlockedMessage = $msg }   # no repeats on repeated clicks
         return
     }
     $cell.Value = -not ($cell.Value -eq $true)     # fires CellValueChanged -> queue update
