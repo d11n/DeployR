@@ -4,6 +4,9 @@
 
 > Community tool. Not an official 2Pint Software product and not supported by 2Pint.
 
+![DeployR AppFetchR main window](images/appfetchr.png)
+<sub>Illustration of the v1.2.3 main window with example data: 7-Zip added, NanaZip (MSIX) marked Manual, 7-Zip ZS pending.</sub>
+
 ## Features
 - **winget search** with vendor and an **In DeployR** column (Yes / Older version / -).
 - **App details panel**: publisher, description, licence, homepage, installer type, and whether a silent install can be generated.
