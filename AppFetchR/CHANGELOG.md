@@ -4,6 +4,29 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.4.0
+### Search
+- winget search runs in the background. The window stays responsive, and a spinner shows in the results while it searches.
+- New **TYPE** column: the installer type AppFetchR would download for the selected architecture, language and machine scope. Green = automatic silent install, amber = exe (only with a Silent switch). Details for all results load in the background, with the selected row first.
+- **Unsupported installers are hidden:** msix, appx, zip, portable and Microsoft Store apps drop out of the results once their type is known, and are removed from Selected apps if they were already ticked. The count is shown next to SEARCH WINGET (hover for details). Changing the architecture re-runs the search.
+
+### Language
+- New **LANGUAGE** dropdown next to Search: rounded, dark, with a search box (`latv`, `de-DE`, …), all Windows languages (BCP47), mouse wheel, slim scrollbar and keyboard support (↑/↓, PageUp/PageDown, Enter, Esc).
+- The selected language is passed to winget (`--locale`) for details and download. Apps without an installer in that language automatically use their default installer.
+- Language-specific installers get the language in the DeployR item name (`App x64 de-DE 1.0`) and in the version folder (`<Version>_<language>`). The **In DeployR** column takes the language into account.
+- With a language selected, separate per-language packages for other languages are hidden (e.g. `Mozilla.Firefox.de` when `en-US` is selected).
+- The language always starts at **Default** and is not saved between runs. Changing it re-runs the current search.
+
+### Activity log and status
+- **Clearer activity log**, colour-coded: grey = info, green = success, amber = attention, red = error.
+  - Search: one start line and one summary line (installable / hidden / unknown, plus which apps use their default installer when a language is selected).
+  - Import: one line per app with its outcome, and a final summary.
+- Shorter status messages that fit the status line. Hover over it to see the full text.
+
+### Layout
+- Search row: search box, Search, Language. Architecture keeps the full width above the details panel.
+- Table headers always stay on one line; the **IN DEPLOYR** column is wider.
+
 ## 1.3.0
 - **Automatic winget setup on Windows Server** (e.g. Server 2022, where winget fails with "No applicable app licenses found"). AppFetchR now:
   - reads the latest release from github.com/microsoft/winget-cli
