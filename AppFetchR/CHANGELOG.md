@@ -4,6 +4,9 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.3.1
+- winget search runs in the background. The window stays responsive (no more frozen or disappearing mouse pointer), and an animated spinner with "Searching winget for '…'" is shown in the results while it runs. The Search button is disabled until the search finishes.
+
 ## 1.3.0
 - **Automatic winget setup on Windows Server** (e.g. Server 2022, where winget fails with "No applicable app licenses found"). AppFetchR now:
   - reads the latest release from github.com/microsoft/winget-cli

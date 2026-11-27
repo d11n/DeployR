@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.3.0
+    Version     : 1.3.1
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.3.0'
+$AppVersion = '1.3.1'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -1051,6 +1051,24 @@ function Add-EmptyHint {
         if ($s.RowCount -gt 0 -or -not $s.Tag.Hint) { return }
         $top = if ($s.ColumnHeadersVisible) { $s.ColumnHeadersHeight } else { 0 }
         $rect = New-Object System.Drawing.Rectangle(0, $top, $s.ClientSize.Width, ($s.ClientSize.Height - $top))
+        if ($s.Tag.Loading) {
+            # Spinner: grey ring + rotating accent arc, hint text underneath
+            $g = $e.Graphics
+            $g.SmoothingMode = 'AntiAlias'
+            $r = 14
+            $cx = $rect.X + $rect.Width / 2
+            $cy = $rect.Y + $rect.Height / 2 - 14
+            $ring = New-Object System.Drawing.RectangleF(($cx - $r), ($cy - $r), ($r * 2), ($r * 2))
+            $pen = New-Object System.Drawing.Pen($Theme.Border, 3)
+            $g.DrawEllipse($pen, $ring); $pen.Dispose()
+            $pen = New-Object System.Drawing.Pen($Theme.Accent, 3)
+            $pen.StartCap = 'Round'; $pen.EndCap = 'Round'
+            $g.DrawArc($pen, $ring, [float]$s.Tag.Angle, [float]100); $pen.Dispose()
+            $textRect = New-Object System.Drawing.Rectangle(0, [int]($cy + $r + 10), $s.ClientSize.Width, 24)
+            [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Hint, $FontNormal, $textRect, $Theme.Muted,
+                [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, Top, SingleLine, EndEllipsis')
+            return
+        }
         [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, $s.Tag.Hint, $FontNormal, $rect, $Theme.Muted,
             [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, WordBreak')
     })
@@ -1727,29 +1745,82 @@ $buttonBrowse.Add_Click({
 $textRoot.Add_Leave({ if ((Get-CleanPath $textRoot.Text) -ne $script:ValidRoot) { [void](Update-RootField $textRoot.Text) } })
 $textRoot.Add_KeyDown({ if ($_.KeyCode -eq 'Enter') { $_.SuppressKeyPress = $true; [void](Update-RootField $textRoot.Text) } })
 
-$doSearch = {
-    $query = $textSearch.Text.Trim()
-    if (-not $query) { return }
-    Set-Status "Searching winget for '$query'..." $Theme.Accent
-    $gridResults.Rows.Clear()
-    Set-GridHint $gridResults 'Searching...' 
+# --- Search runs in a background thread so the window stays responsive (spinner in the results) ---
+$script:SearchJob = $null
+$script:SearchQuery = $null
+$searchTimer = New-Object System.Windows.Forms.Timer
+$searchTimer.Interval = 40
+
+function Set-SearchBusy {
+    param([bool]$Busy)
+    $gridResults.Tag.Loading = $Busy
+    $gridResults.Tag.Angle = 0
+    $buttonSearch.Enabled = -not $Busy
+    if ($Busy) { $searchTimer.Start() } else { $searchTimer.Stop() }
+    $gridResults.Invalidate()
+}
+
+function Show-SearchResults {
+    param([string]$Query, $Found)
+    $Found = @($Found)
+    foreach ($pkg in $Found) {
+        $isQueued = [bool](Find-QueueRow -Id $pkg.Id)
+        # Vendor: real publisher if already loaded, otherwise the publisher part of the winget Id
+        $vendor = if ($script:DetailsCache[$pkg.Id].Publisher) { $script:DetailsCache[$pkg.Id].Publisher } else { ($pkg.Id -split '\.')[0] }
+        [void]$gridResults.Rows.Add($isQueued, $pkg.Name, $vendor, $pkg.Id, $pkg.Version, '')
+    }
+    Update-InDeployRColumn
+    Set-GridHint $gridResults "No apps found for '$Query'"
+    $hintConn = if ($script:Connected) { '' } else { ' Connect to DeployR to see which apps are already imported.' }
+    Set-Status "$($Found.Count) result(s). Click a row for details; tick, double-click or press Space to select.$hintConn"
+}
+
+function Show-SearchError {
+    param([string]$Message)
+    Set-GridHint $gridResults 'Search failed - see the activity log'
+    Set-Status 'Search failed. See log.' $Theme.Err
+    Write-Log "Search error: $Message" -IsError
+}
+
+$searchTimer.Add_Tick({
+    $gridResults.Tag.Angle = ($gridResults.Tag.Angle + 24) % 360
+    $gridResults.Invalidate()
+    $job = $script:SearchJob
+    if (-not $job -or $job.State -notin 'Completed', 'Failed', 'Stopped') { return }
+    $query = $script:SearchQuery
+    $script:SearchJob = $null
     try {
-        $found = @(Find-WinGetPackage -Query $query -Source winget -Count 100)
-        foreach ($pkg in $found) {
-            $isQueued = [bool](Find-QueueRow -Id $pkg.Id)
-            # Vendor: real publisher if already loaded, otherwise the publisher part of the winget Id
-            $vendor = if ($script:DetailsCache[$pkg.Id].Publisher) { $script:DetailsCache[$pkg.Id].Publisher } else { ($pkg.Id -split '\.')[0] }
-            [void]$gridResults.Rows.Add($isQueued, $pkg.Name, $vendor, $pkg.Id, $pkg.Version, '')
-        }
-        Update-InDeployRColumn
-        Set-GridHint $gridResults "No apps found for '$query'"
-        $hintConn = if ($script:Connected) { '' } else { ' Connect to DeployR to see which apps are already imported.' }
-        Set-Status "$($found.Count) result(s). Click a row for details; tick, double-click or press Space to select.$hintConn"
+        $found = Receive-Job $job -ErrorAction Stop
+        Set-SearchBusy $false
+        Show-SearchResults $query $found
     }
     catch {
-        Set-GridHint $gridResults 'Search failed - see the activity log'
-        Set-Status 'Search failed. See log.' $Theme.Err
-        Write-Log "Search error: $($_.Exception.Message)" -IsError
+        Set-SearchBusy $false
+        Show-SearchError $_.Exception.Message
+    }
+    finally { Remove-Job $job -Force -ErrorAction SilentlyContinue }
+})
+
+$doSearch = {
+    $query = $textSearch.Text.Trim()
+    if (-not $query -or $script:SearchJob) { return }
+    Set-Status "Searching winget for '$query'..." $Theme.Accent
+    $gridResults.Rows.Clear()
+    Set-GridHint $gridResults "Searching winget for '$query'..."
+    if ($script:CanThread) {
+        $script:SearchQuery = $query
+        $script:SearchJob = Start-ThreadJob -ArgumentList $query -ScriptBlock {
+            param($Query)
+            Import-Module Microsoft.WinGet.Client -ErrorAction Stop
+            Find-WinGetPackage -Query $Query -Source winget -Count 100 -ErrorAction Stop |
+                ForEach-Object { [pscustomobject]@{ Name = $_.Name; Id = $_.Id; Version = [string]$_.Version } }
+        }
+        Set-SearchBusy $true
+    }
+    else {
+        # Fallback without ThreadJob: synchronous search (window pauses until done)
+        try { Show-SearchResults $query (Find-WinGetPackage -Query $query -Source winget -Count 100) }
+        catch { Show-SearchError $_.Exception.Message }
     }
 }
 $buttonSearch.Add_Click($doSearch)
@@ -1877,6 +1948,7 @@ $form.Add_KeyDown({
 $form.Add_FormClosing({
     Save-Settings
     if ($script:DetailsJob) { Remove-Job $script:DetailsJob -Force -ErrorAction SilentlyContinue }
+    if ($script:SearchJob) { Remove-Job $script:SearchJob -Force -ErrorAction SilentlyContinue }
 })
 
 $buttonRun.Add_Click({
