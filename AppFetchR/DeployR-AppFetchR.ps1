@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.4.1
+    Version     : 1.4.2
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.4.1'
+$AppVersion = '1.4.2'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -1140,8 +1140,13 @@ foreach ($a in @('x64', 'x86', 'arm64')) {
         foreach ($ab in $archButtons) { $ab.Tag.Selected = ($ab.Text -eq $script:Arch); $ab.Invalidate() }
         Save-Settings
         Update-InDeployRColumn
-        Update-InstallerMarks
-        Restart-DetailsPrefetch
+        if ($script:HiddenCount -and $textSearch.Text.Trim() -and -not $script:SearchJob) {
+            & $doSearch      # apps hidden for the old architecture may be installable on the new one
+        }
+        else {
+            Update-InstallerMarks
+            Restart-DetailsPrefetch
+        }
     })
     $archControl.Controls.Add($btn)
     $archButtons += $btn
@@ -1695,13 +1700,20 @@ function Update-VendorCell {
     foreach ($r in $gridResults.Rows) { if ($r.Cells['Id'].Value -eq $Id) { $r.Cells['Vendor'].Value = $D.Publisher } }
 }
 
+$script:HiddenCount = 0
+function Update-HiddenLabel {
+    $labelSearch.Text = if ($script:HiddenCount) { "SEARCH WINGET   -   $($script:HiddenCount) unsupported app(s) hidden (msix, zip, portable, ...)" } else { 'SEARCH WINGET' }
+}
+
 function Update-InstallerMarks {
     <#
-      Fills the TYPE column and greys out results whose installer AppFetchR cannot install silently.
-      Already-selected apps of that kind are switched to Manual (and back if the architecture changes).
+      Fills the TYPE column. Apps whose installer AppFetchR cannot install silently (msix, appx, zip,
+      portable, Microsoft Store) are removed from the results - and from Selected apps if they were
+      ticked before their type was known. They are counted next to the SEARCH WINGET label.
       -Id limits the update to one package; without it, all rows are refreshed.
     #>
     param([string]$Id)
+    $remove = @()
     foreach ($r in $gridResults.Rows) {
         $rid = [string]$r.Cells['Id'].Value
         if ($Id -and $rid -ne $Id) { continue }
@@ -1712,27 +1724,23 @@ function Update-InstallerMarks {
         elseif (-not $type) { $cell.Value = '?'; $cell.Style.ForeColor = $Theme.Muted }
         else {
             $cell.Value = $type
-            $cell.Style.ForeColor = if (Test-ManualOnly $type) { $Theme.Err } elseif ($type -eq 'exe') { $Theme.Warn } else { $Theme.Ok }
+            $cell.Style.ForeColor = if ($type -eq 'exe') { $Theme.Warn } else { $Theme.Ok }
         }
-        $blocked = Test-ManualOnly $type
-        $r.Tag = if ($blocked) { 'blocked' } else { $null }
-        $r.DefaultCellStyle.ForeColor = if ($blocked) { $Theme.Muted } else { $Theme.Text }
-        $r.DefaultCellStyle.SelectionForeColor = if ($blocked) { $Theme.Muted } else { $Theme.Text }
-
-        $q = Find-QueueRow -Id $rid
-        if ($q) {
-            if ($blocked -and $q.Cells['Status'].Value -eq 'Pending') {
-                Set-RowStatus $q 'Manual'
-                $q.Cells['Command'].Value = "Installer type '$type' - install manually"
-                $q.Tag = 'auto-manual'
-            }
-            elseif (-not $blocked -and $q.Tag -eq 'auto-manual') {
-                Set-RowStatus $q 'Pending'
-                $q.Cells['Command'].Value = ''
-                $q.Tag = $null
-            }
-        }
+        if (Test-ManualOnly $type) { $remove += , @($r, $type) }
     }
+    foreach ($item in $remove) {
+        $r = $item[0]; $type = $item[1]
+        $rid = [string]$r.Cells['Id'].Value
+        $name = [string]$r.Cells['Name'].Value
+        $q = Find-QueueRow -Id $rid
+        if ($q -and $q.Cells['Status'].Value -in 'Pending', 'Failed') {
+            $gridQueue.Rows.Remove($q)
+            Write-Log "Removed $name from Selected apps - '$type' installers are not supported."
+        }
+        $gridResults.Rows.Remove($r)
+        $script:HiddenCount++
+    }
+    if ($remove.Count) { Update-HiddenLabel }
     Update-ActionButtons
 }
 
@@ -1869,7 +1877,7 @@ function Show-SearchResults {
     Restart-DetailsPrefetch
     Set-GridHint $gridResults "No apps found for '$Query'"
     # Short on purpose (fits the status line); "not connected" is already shown under the passcode field
-    Set-Status "$($Found.Count) result(s) - click a row for details, tick to select."
+    Set-Status "$($Found.Count) result(s) - unsupported types are hidden as they're checked."
 }
 
 function Show-SearchError {
@@ -1903,6 +1911,8 @@ $doSearch = {
     if (-not $query -or $script:SearchJob) { return }
     Set-Status "Searching winget for '$query'..." $Theme.Accent
     $gridResults.Rows.Clear()
+    $script:HiddenCount = 0
+    Update-HiddenLabel
     Set-GridHint $gridResults "Searching winget for '$query'..."
     if ($script:CanThread) {
         $script:SearchQuery = $query

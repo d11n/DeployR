@@ -4,6 +4,11 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.4.2
+- Apps that can't be installed silently (msix, appx, zip, portable, Microsoft Store) are now **removed from the search results** once their type is known, instead of being greyed out. The count is shown next to **SEARCH WINGET**.
+- If such an app was ticked before its type was known, it is removed from Selected apps, with a note in the activity log.
+- Changing the architecture re-runs the search when apps were hidden, because they may be installable on the other architecture.
+
 ## 1.4.1
 - Shorter status messages that fit the status line. For example, `100 result(s) - click a row for details, tick to select.` and `Not selectable: <app> (msix - no silent install)`.
 - Hovering over the status line shows the full text.
