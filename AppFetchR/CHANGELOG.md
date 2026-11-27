@@ -4,12 +4,16 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.5.1
+- **LANGUAGE** moved directly after the Search button. Architecture is back to full width above the details panel.
+- The language dropdown now closes when you click its button again, click anywhere else in the window, or press Esc.
+- Fix: the "unsupported hidden" note next to SEARCH WINGET no longer wraps behind the search box. It is shorter, and the full explanation is in its tooltip.
+
 ## 1.5.0
 - New **LANGUAGE** selector next to Architecture: a dark dropdown with a search box (type `latv`, `de-DE`, …) listing all languages Windows knows (BCP47 codes). It is remembered between runs.
 - The selected language is passed to winget (`--locale`) for the app details and the download. Apps without an installer in that language automatically fall back to their default (usually multilingual) installer, and the activity log says so.
 - If a language-specific installer was used, the language is part of the DeployR item name (e.g. `App x64 de-DE 1.0`), and the version folder becomes `<Version>_<language>` so language variants don't clash.
 - The **In DeployR** column takes the language into account.
-- The architecture buttons are narrower to make room.
 
 ## 1.4.2
 - Apps that can't be installed silently (msix, appx, zip, portable, Microsoft Store) are now **removed from the search results** once their type is known, instead of being greyed out. The count is shown next to **SEARCH WINGET**.

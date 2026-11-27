@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.5.0
+    Version     : 1.5.1
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.5.0'
+$AppVersion = '1.5.1'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -1122,7 +1122,7 @@ $labelConn.AutoEllipsis = $true
 $form.Controls.Add($labelConn)
 
 # Architecture: one joined segmented control (custom-drawn)
-$labelArch = New-ThemedLabel -Text 'ARCHITECTURE' -X 738 -Y 146 -W 214
+$labelArch = New-ThemedLabel -Text 'ARCHITECTURE' -X 738 -Y 146 -W 334
 $labelArch.Anchor = $anchorTR
 $form.Controls.Add($labelArch)
 $script:Arch = if ($settings.Architecture -in 'x64', 'x86', 'arm64') { $settings.Architecture } else { 'x64' }
@@ -1130,11 +1130,11 @@ $script:Arch = if ($settings.Architecture -in 'x64', 'x86', 'arm64') { $settings
 # (the container moves with the search row and disables all three during an import)
 $archControl = New-Object System.Windows.Forms.Panel
 $archControl.Location = New-Object System.Drawing.Point(738, 168)
-$archControl.Size = New-Object System.Drawing.Size(214, 34)
+$archControl.Size = New-Object System.Drawing.Size(334, 34)
 $archControl.Anchor = $anchorTR
 $archControl.BackColor = $Theme.Bg
 $archButtons = @()
-$archW = [int]((214 - 16) / 3)      # 3 buttons, 8 px gaps
+$archW = [int]((334 - 16) / 3)      # 3 buttons, 8 px gaps
 $archX = 0
 foreach ($a in @('x64', 'x86', 'arm64')) {
     $btn = New-ThemedButton -Text $a -X $archX -Y 0 -W $archW
@@ -1160,10 +1160,10 @@ $form.Controls.Add($archControl)
 
 # Language: dropdown-style button opening a searchable dark picker (BCP47 codes from Windows' culture list)
 $script:Locale = [string]$settings.Language
-$labelLang = New-ThemedLabel -Text 'LANGUAGE' -X 960 -Y 146 -W 112
+$labelLang = New-ThemedLabel -Text 'LANGUAGE' -X 618 -Y 146 -W 110
 $labelLang.Anchor = $anchorTR
 $form.Controls.Add($labelLang)
-$buttonLang = New-ThemedButton -Text '' -X 960 -Y 168 -W 112
+$buttonLang = New-ThemedButton -Text '' -X 618 -Y 168 -W 110
 $buttonLang.Anchor = $anchorTR
 $form.Controls.Add($buttonLang)
 function Update-LanguageButton {
@@ -1261,11 +1261,12 @@ $setupExpandedControls = @($labelModule, $textModule.Tag, $buttonModuleBrowse, $
     $labelRoot, $textRoot.Tag, $buttonBrowse, $labelRootStatus)
 
 # --- Search ---
-$labelSearch = New-ThemedLabel -Text 'SEARCH WINGET' -X 28 -Y 146 -W 300
+$labelSearch = New-ThemedLabel -Text 'SEARCH WINGET' -X 28 -Y 146 -W 460
+$labelSearch.AutoEllipsis = $true
 $form.Controls.Add($labelSearch)
-$textSearch = New-ThemedTextBox -X 28 -Y 168 -W 582 -Anchor $anchorTLR
+$textSearch = New-ThemedTextBox -X 28 -Y 168 -W 462 -Anchor $anchorTLR
 $textSearch.PlaceholderText = 'e.g. 7zip, notepad++, Microsoft.PowerShell - press Enter'
-$buttonSearch = New-ThemedButton -Text 'Search' -X 618 -Y 168 -W 110
+$buttonSearch = New-ThemedButton -Text 'Search' -X 498 -Y 168 -W 110
 $buttonSearch.Anchor = $anchorTR
 $form.Controls.Add($buttonSearch)
 
@@ -1724,7 +1725,9 @@ function Update-VendorCell {
 
 $script:HiddenCount = 0
 function Update-HiddenLabel {
-    $labelSearch.Text = if ($script:HiddenCount) { "SEARCH WINGET   -   $($script:HiddenCount) unsupported app(s) hidden (msix, zip, portable, ...)" } else { 'SEARCH WINGET' }
+    $labelSearch.Text = if ($script:HiddenCount) { "SEARCH WINGET   -   $($script:HiddenCount) unsupported hidden" } else { 'SEARCH WINGET' }
+    $tip = if ($script:HiddenCount) { "$($script:HiddenCount) app(s) hidden because their installer type (msix, appx, zip, portable, Store) can't be installed silently." } else { '' }
+    $statusTip.SetToolTip($labelSearch, $tip)
 }
 
 function Update-InstallerMarks {
@@ -2127,14 +2130,19 @@ function Update-LanguageRows {
 
 function Select-LanguageRow {
     $grid = $script:LP.Grid
-    if ($grid.CurrentRow) {
-        $script:LP.Pop.Tag = [string]$grid.CurrentRow.Tag
-        $script:LP.Pop.DialogResult = 'OK'
-        $script:LP.Pop.Close()
-    }
+    if (-not $grid.CurrentRow) { return }
+    $code = [string]$grid.CurrentRow.Tag
+    $script:LP.Pop.Close()
+    Set-AppLanguage $code
 }
 
+$script:LangClosedAt = [datetime]::MinValue
+
 function Show-LanguagePicker {
+    # Toggle: a click on the button while the picker is open closes it. (That click first deactivates the
+    # picker, which closes it - so don't reopen it if it was closed a moment ago.)
+    if ($script:LP -and $script:LP.Pop -and -not $script:LP.Pop.IsDisposed) { $script:LP.Pop.Close(); return }
+    if (((Get-Date) - $script:LangClosedAt).TotalMilliseconds -lt 300) { return }
     $pop = New-Object System.Windows.Forms.Form
     $pop.FormBorderStyle = 'None'
     $pop.ShowInTaskbar = $false
@@ -2199,11 +2207,16 @@ function Show-LanguagePicker {
         }
     })
     $grid.Add_CellClick({ param($s, $e) if ($e.RowIndex -ge 0) { Select-LanguageRow } })
-    $pop.Add_Deactivate({ if ($script:LP.Pop.DialogResult -ne 'OK') { $script:LP.Pop.Close() } })
+    # Non-modal: clicking anywhere else (main window included) deactivates the picker and closes it
+    $pop.Add_Deactivate({ if ($script:LP -and $script:LP.Pop -and -not $script:LP.Pop.IsDisposed) { $script:LP.Pop.Close() } })
+    $pop.Add_FormClosed({
+        $script:LangClosedAt = Get-Date
+        $closed = $script:LP.Pop
+        $script:LP = $null
+        $closed.Dispose()
+    })
     $pop.Add_Shown({ Update-LanguageRows ''; $script:LP.Search.Focus() })
-
-    if ($pop.ShowDialog($form) -eq 'OK') { Set-AppLanguage $pop.Tag }
-    $pop.Dispose()
+    $pop.Show($form)
 }
 $buttonLang.Add_Click({ Show-LanguagePicker })
 
