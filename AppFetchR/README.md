@@ -49,12 +49,14 @@
 
 | Operating system | winget status (Microsoft) | AppFetchR status |
 |---|---|---|
-| **Windows Server 2025** (Desktop Experience) | Supported, included and updated via Windows Update | ✅ **Tested** |
-| Windows 11 | Supported (App Installer from the Microsoft Store) | Expected to work, not yet tested |
-| Windows 10 1809 or later | Supported (App Installer from the Microsoft Store) | Expected to work, not yet tested |
-| **Windows Server 2022** (Desktop Experience) | ⚠️ **Experimental**, not officially supported; needs manual licence provisioning | Automatic winget setup included, **not yet verified** |
-| Windows Server 2019 and older | ❌ Not supported | Not supported |
-| Windows Server Core (any version) | ❌ Not supported | Not supported |
+| **Windows Server 2025** (Desktop Experience) | ✅ Supported, included and updated via Windows Update | ✅ **Tested** |
+| Windows 11 | ✅ Supported (App Installer from the Microsoft Store) | ⏳ Expected to work, not yet tested |
+| Windows 10 1809 or later | ✅ Supported (App Installer from the Microsoft Store) | ⏳ Expected to work, not yet tested |
+| **Windows Server 2022** (Desktop Experience) | ⚠️ **Experimental**, not officially supported; needs manual licence provisioning | 🧪 Automatic winget setup included, **not yet verified** |
+| Windows Server 2019 and older | ❌ Not supported | ❌ Not supported |
+| Windows Server Core (any version) | ❌ Not supported | ❌ Not supported |
+
+<sub>✅ supported / tested &nbsp;·&nbsp; ⏳ not yet tested &nbsp;·&nbsp; 🧪 experimental, not yet verified &nbsp;·&nbsp; ⚠️ experimental &nbsp;·&nbsp; ❌ not supported</sub>
 
 > [!CAUTION]
 > **Windows Server 2022:** out of the box, winget fails with *"No applicable app licenses found"*, because there is no Microsoft Store to license App Installer. AppFetchR detects this and can set winget up automatically. With administrator rights (it offers to restart itself elevated), it:
