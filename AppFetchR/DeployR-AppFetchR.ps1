@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.5.3
+    Version     : 1.5.4
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.5.3'
+$AppVersion = '1.5.4'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -2139,6 +2139,35 @@ function Select-LanguageRow {
 
 $script:LangClosedAt = [datetime]::MinValue
 
+function Set-RoundedPopup {
+    <#
+      Rounded corners for a borderless popup.
+      Windows 11 / Server 2025 (build 22000+): native DWM rounding - smooth edges, shadow, themed border colour.
+      Older Windows: the window is clipped to a rounded shape (edges less smooth) with a 1 px border.
+    #>
+    param([System.Windows.Forms.Form]$Popup)
+    if ([Environment]::OSVersion.Version.Build -ge 22000) {
+        $Popup.BackColor = $Theme.Panel
+        $Popup.Add_HandleCreated({
+            param($s, $e)
+            try {
+                $round = 2                                                          # DWMWCP_ROUND
+                [void][AppFetchRNative]::DwmSetWindowAttribute($s.Handle, 33, [ref]$round, 4)     # DWMWA_WINDOW_CORNER_PREFERENCE
+                $c = $Theme.Border
+                $colorRef = ([int]$c.B -shl 16) -bor ([int]$c.G -shl 8) -bor [int]$c.R
+                [void][AppFetchRNative]::DwmSetWindowAttribute($s.Handle, 34, [ref]$colorRef, 4)  # DWMWA_BORDER_COLOR
+            }
+            catch {}
+        })
+    }
+    else {
+        $Popup.BackColor = $Theme.Border                                            # shows as a 1 px border
+        $Popup.Padding = New-Object System.Windows.Forms.Padding(1)
+        $path = New-RoundedPath -Rect (New-Object System.Drawing.RectangleF(0, 0, $Popup.Width, $Popup.Height)) -Radius 10
+        $Popup.Region = New-Object System.Drawing.Region($path)
+    }
+}
+
 function Show-LanguagePicker {
     # Toggle: a click on the button while the picker is open closes it. (That click first deactivates the
     # picker, which closes it - so don't reopen it if it was closed a moment ago.)
@@ -2148,9 +2177,8 @@ function Show-LanguagePicker {
     $pop.FormBorderStyle = 'None'
     $pop.ShowInTaskbar = $false
     $pop.StartPosition = 'Manual'
-    $pop.BackColor = $Theme.Border            # 1 px border around the panel
-    $pop.Padding = New-Object System.Windows.Forms.Padding(1)
     $pop.Size = New-Object System.Drawing.Size(320, 360)
+    Set-RoundedPopup $pop
     $pop.KeyPreview = $true
     $pop.Font = $FontNormal
     $screenPt = $buttonLang.PointToScreen((New-Object System.Drawing.Point(($buttonLang.Width - 320), ($buttonLang.Height + 4))))
