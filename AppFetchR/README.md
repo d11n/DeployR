@@ -9,14 +9,11 @@
 > **Tested on Windows Server 2025.** On other Windows versions, winget support varies; see [Compatibility](#compatibility). On Windows Server 2022, winget is **experimental** (not officially supported by Microsoft), and AppFetchR's automatic winget setup there changes the server for all users.
 
 ![DeployR AppFetchR main window](images/appfetchr.png)
-<sub>Illustration of the v1.5.7 main window with example data: 7-Zip added, 7-Zip ZS pending, two MSIX apps hidden, installer types still loading for some results.</sub>
+<sub>Illustration of the v1.3.0 main window with example data: 7-Zip added, NanaZip (MSIX) marked Manual, 7-Zip ZS pending.</sub>
 
 ## Features
-- **winget search** that runs in the background (the window stays responsive), with **Vendor**, **TYPE** (installer type: green = automatic, amber = exe, red = manual only) and **In DeployR** (Yes / Older version / -) columns.
-- **Unsupported installers are hidden:** msix, appx, zip, portable and Microsoft Store apps can't be installed silently, so they drop out of the results once their type is known (counted next to SEARCH WINGET).
-- **Language selection:** a searchable dropdown of all Windows languages (BCP47). It is passed to winget as `--locale`, and apps without that language fall back to their default installer. Language-specific installers get the language in the item name and folder. Many apps (e.g. Firefox) also exist as separate per-language winget packages, e.g. `Mozilla.Firefox.lv`.
+- **winget search** with vendor and an **In DeployR** column (Yes / Older version / -).
 - **App details panel**: publisher, description, licence, homepage, installer type, and whether a silent install can be generated.
-- **Architecture** x64 / x86 / arm64.
 - **Multi-select**: click the checkbox, double-click a row, or press Space.
 - **Per app**:
   - downloads the installer and manifest into `<source root>\<App name>\<Version>`
@@ -99,7 +96,6 @@ The application source root can be on a network share:
 - the DeployR.Utility path
 - the source root
 - the architecture
-- the language
 
 Only validated values are saved. **The passcode is never stored.**
 
@@ -108,7 +104,7 @@ Only validated values are saved. **The passcode is never stored.**
 - **Installing or updating winget from the tool** (`Repair-WinGetPackageManager` on Windows 10/11, licence provisioning on Windows Server) changes winget for the whole machine.
 - **winget packages** come from the community-moderated winget-pkgs repository. The hash check proves the file matches its manifest, not that the vendor's installer is safe. Import only applications approved in your organisation.
 - **Apps without a predictable silent install** (zip, portable, msix/appx, exe without a Silent switch) are marked **Manual** and skipped. Their files stay in the version folder.
-- **The details panel and the TYPE column** read `winget show`, which uses the Windows display language. On non-English systems they may show "Details unavailable" / `?`, and unsupported apps aren't hidden; search and import are not affected.
+- **The details panel** reads `winget show`, which uses the Windows display language. On non-English systems the panel may show "Details unavailable"; search and import are not affected.
 - **"In DeployR"** matches items by name (`<Name> <arch> <version>`).
 
 ## Changelog

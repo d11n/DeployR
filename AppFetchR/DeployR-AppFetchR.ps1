@@ -38,7 +38,7 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.5.7
+    Version     : 1.3.0
     Date        : 2026-11-27
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.5.7'
+$AppVersion = '1.3.0'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -318,7 +318,6 @@ function Set-GridTheme {
     $h = $Grid.ColumnHeadersDefaultCellStyle
     $h.BackColor = $Theme.Panel; $h.ForeColor = $Theme.Muted; $h.Font = $FontLabel
     $h.SelectionBackColor = $Theme.Panel; $h.SelectionForeColor = $Theme.Muted
-    $h.WrapMode = [System.Windows.Forms.DataGridViewTriState]::False   # headers always on one line
     $c = $Grid.DefaultCellStyle
     $c.BackColor = $Theme.Panel; $c.ForeColor = $Theme.Text; $c.Font = $FontSmall
     $c.SelectionBackColor = $Theme.Selection; $c.SelectionForeColor = $Theme.Text
@@ -670,17 +669,16 @@ function Get-DeployRAppInfo {
     <#
       Builds the DeployR display name and descriptions from the downloaded winget manifest
       (language-independent, always available after download).
-        DisplayName        : "<Name> <arch> [<locale>] <version>"   e.g. "7-Zip x64 26.06", "Foo x64 de-DE 1.0"
-                             (arch omitted when neutral; locale only when a language-specific installer was used)
+        DisplayName        : "<Name> <arch> <version>"   e.g. "7-Zip x64 26.06" (arch omitted when neutral)
         ItemDescription    : short description + publisher + licence + homepage + winget Id (max 500 chars)
         VersionDescription : "<DisplayName> - <installer type> installer, imported from winget"
     #>
-    param([string]$Name, [string]$Version, [string]$Id, $Manifest, $Installer, [string]$InstallerType, [string]$Locale)
+    param([string]$Name, [string]$Version, [string]$Id, $Manifest, $Installer, [string]$InstallerType)
     $clean = { param($t) if ($t) { ([string]$t -replace '\s+', ' ').Trim() } else { '' } }
 
     $arch = & $clean (Get-ManifestValue -Installer $Installer -Manifest $Manifest -Key 'Architecture')
     $archLabel = if ($arch -and $arch -ne 'neutral') { $arch } else { '' }
-    $displayName = (@($Name, $archLabel, $Locale, $Version) | Where-Object { $_ }) -join ' '
+    $displayName = (@($Name, $archLabel, $Version) | Where-Object { $_ }) -join ' '
 
     $summary = & $clean (Get-ManifestValue -Installer $null -Manifest $Manifest -Key 'ShortDescription')
     if (-not $summary) { $summary = & $clean (Get-ManifestValue -Installer $null -Manifest $Manifest -Key 'Description') }
@@ -718,10 +716,8 @@ function Get-SafeFolderName {
 }
 
 function Get-TargetFolder {
-    # <root>\<App>\<Version>, or <root>\<App>\<Version>_<locale> when a language is selected
-    param([string]$Root, [string]$AppName, [string]$Version, [string]$Locale)
-    $leaf = if ($Locale) { "${Version}_$Locale" } else { $Version }
-    return Join-Path (Join-Path $Root (Get-SafeFolderName $AppName)) (Get-SafeFolderName $leaf)
+    param([string]$Root, [string]$AppName, [string]$Version)
+    return Join-Path (Join-Path $Root (Get-SafeFolderName $AppName)) (Get-SafeFolderName $Version)
 }
 
 
@@ -987,7 +983,7 @@ function Add-SlimScrollBar {
 # ---------------------------------------------------------------------------
 # Settings (only validated values are saved)
 # ---------------------------------------------------------------------------
-$settings = @{ SourceRoot = ''; DeployRModulePath = ''; Architecture = 'x64'; Language = '' }
+$settings = @{ SourceRoot = ''; DeployRModulePath = ''; Architecture = 'x64' }
 if (Test-Path -LiteralPath $SettingsPath) {
     try {
         $saved = Get-Content -LiteralPath $SettingsPath -Raw | ConvertFrom-Json -AsHashtable
@@ -1005,7 +1001,6 @@ function Save-Settings {
             SourceRoot        = if ($script:ValidRoot) { $script:ValidRoot } else { $settings.SourceRoot }
             DeployRModulePath = if ($script:ValidModulePath) { $script:ValidModulePath } else { $settings.DeployRModulePath }
             Architecture      = $script:Arch
-            Language          = $script:Locale
         }
         $data | ConvertTo-Json | Set-Content -LiteralPath $SettingsPath -Encoding UTF8
     }
@@ -1056,24 +1051,6 @@ function Add-EmptyHint {
         if ($s.RowCount -gt 0 -or -not $s.Tag.Hint) { return }
         $top = if ($s.ColumnHeadersVisible) { $s.ColumnHeadersHeight } else { 0 }
         $rect = New-Object System.Drawing.Rectangle(0, $top, $s.ClientSize.Width, ($s.ClientSize.Height - $top))
-        if ($s.Tag.Loading) {
-            # Spinner: grey ring + rotating accent arc, hint text underneath
-            $g = $e.Graphics
-            $g.SmoothingMode = 'AntiAlias'
-            $r = 14
-            $cx = $rect.X + $rect.Width / 2
-            $cy = $rect.Y + $rect.Height / 2 - 14
-            $ring = New-Object System.Drawing.RectangleF(($cx - $r), ($cy - $r), ($r * 2), ($r * 2))
-            $pen = New-Object System.Drawing.Pen($Theme.Border, 3)
-            $g.DrawEllipse($pen, $ring); $pen.Dispose()
-            $pen = New-Object System.Drawing.Pen($Theme.Accent, 3)
-            $pen.StartCap = 'Round'; $pen.EndCap = 'Round'
-            $g.DrawArc($pen, $ring, [float]$s.Tag.Angle, [float]100); $pen.Dispose()
-            $textRect = New-Object System.Drawing.Rectangle(0, [int]($cy + $r + 10), $s.ClientSize.Width, 24)
-            [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Hint, $FontNormal, $textRect, $Theme.Muted,
-                [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, Top, SingleLine, EndEllipsis')
-            return
-        }
         [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, $s.Tag.Hint, $FontNormal, $rect, $Theme.Muted,
             [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, WordBreak')
     })
@@ -1145,34 +1122,12 @@ foreach ($a in @('x64', 'x86', 'arm64')) {
         foreach ($ab in $archButtons) { $ab.Tag.Selected = ($ab.Text -eq $script:Arch); $ab.Invalidate() }
         Save-Settings
         Update-InDeployRColumn
-        if ($script:HiddenCount -and $textSearch.Text.Trim() -and -not $script:SearchJob) {
-            & $doSearch      # apps hidden for the old architecture may be installable on the new one
-        }
-        else {
-            Update-InstallerMarks
-            Restart-DetailsPrefetch
-        }
     })
     $archControl.Controls.Add($btn)
     $archButtons += $btn
     $archX += $archW + 8
 }
 $form.Controls.Add($archControl)
-
-# Language: dropdown-style button opening a searchable dark picker (BCP47 codes from Windows' culture list)
-$script:Locale = [string]$settings.Language
-$labelLang = New-ThemedLabel -Text 'LANGUAGE' -X 618 -Y 146 -W 110
-$labelLang.Anchor = $anchorTR
-$form.Controls.Add($labelLang)
-$buttonLang = New-ThemedButton -Text '' -X 618 -Y 168 -W 110
-$buttonLang.Anchor = $anchorTR
-$form.Controls.Add($buttonLang)
-function Update-LanguageButton {
-    $label = if ($script:Locale) { $script:Locale } else { 'Default' }
-    $buttonLang.Text = "$label  $([char]0x25BE)"
-    $buttonLang.Invalidate()
-}
-Update-LanguageButton
 
 # --- Setup: collapsed summary strip  <->  expanded fields ---
 # Collapsed summary: two separate bars (module | source root) inside a transparent row
@@ -1262,12 +1217,11 @@ $setupExpandedControls = @($labelModule, $textModule.Tag, $buttonModuleBrowse, $
     $labelRoot, $textRoot.Tag, $buttonBrowse, $labelRootStatus)
 
 # --- Search ---
-$labelSearch = New-ThemedLabel -Text 'SEARCH WINGET' -X 28 -Y 146 -W 460
-$labelSearch.AutoEllipsis = $true
+$labelSearch = New-ThemedLabel -Text 'SEARCH WINGET' -X 28 -Y 146 -W 300
 $form.Controls.Add($labelSearch)
-$textSearch = New-ThemedTextBox -X 28 -Y 168 -W 462 -Anchor $anchorTLR
+$textSearch = New-ThemedTextBox -X 28 -Y 168 -W 582 -Anchor $anchorTLR
 $textSearch.PlaceholderText = 'e.g. 7zip, notepad++, Microsoft.PowerShell - press Enter'
-$buttonSearch = New-ThemedButton -Text 'Search' -X 498 -Y 168 -W 110
+$buttonSearch = New-ThemedButton -Text 'Search' -X 618 -Y 168 -W 110
 $buttonSearch.Anchor = $anchorTR
 $form.Controls.Add($buttonSearch)
 
@@ -1280,7 +1234,7 @@ $colCheck.Name = 'Pick'; $colCheck.HeaderText = ''
 $colCheck.AutoSizeMode = 'None'; $colCheck.Width = 46; $colCheck.Resizable = 'False'
 $colCheck.ReadOnly = $true      # toggled by our own click handler (custom-drawn box)
 [void]$gridResults.Columns.Add($colCheck)
-foreach ($c in @(@('Name', 25), @('Vendor', 17), @('Id', 23), @('Version', 12), @('Type', 10), @('InDeployR', 16))) {
+foreach ($c in @(@('Name', 28), @('Vendor', 20), @('Id', 26), @('Version', 12), @('InDeployR', 14))) {
     $col = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
     $col.Name = $c[0]; $col.HeaderText = $c[0].ToUpper(); $col.FillWeight = $c[1]; $col.ReadOnly = $true
     [void]$gridResults.Columns.Add($col)
@@ -1476,19 +1430,10 @@ function Write-Log {
     [System.Windows.Forms.Application]::DoEvents()
 }
 
-$statusTip = New-Object System.Windows.Forms.ToolTip
-$statusTip.InitialDelay = 300
-$statusTip.AutoPopDelay = 20000
 function Set-Status {
-    <#
-      Status line next to the buttons. Long texts are cut with "..." - hovering shows the full text,
-      and -Log also writes it to the activity log.
-    #>
-    param([string]$Text, $Color = $Theme.Muted, [switch]$Log)
+    param([string]$Text, $Color = $Theme.Muted)
     $labelStatus.Text = $Text
     $labelStatus.ForeColor = $Color
-    $statusTip.SetToolTip($labelStatus, $Text)
-    if ($Log) { Write-Log $Text }
     [System.Windows.Forms.Application]::DoEvents()
 }
 
@@ -1529,7 +1474,7 @@ function Update-TargetColumn {
     $root = if ($script:ValidRoot) { $script:ValidRoot } else { Get-CleanPath $textRoot.Text }
     foreach ($row in $gridQueue.Rows) {
         if ($row.Cells['Status'].Value -in 'Pending', 'Failed') {
-            $row.Cells['Target'].Value = if ($root) { Get-TargetFolder -Root $root -AppName $row.Cells['Name'].Value -Version $row.Cells['Version'].Value -Locale $script:Locale } else { '(set the source root)' }
+            $row.Cells['Target'].Value = if ($root) { Get-TargetFolder -Root $root -AppName $row.Cells['Name'].Value -Version $row.Cells['Version'].Value } else { '(set the source root)' }
         }
     }
 }
@@ -1591,8 +1536,6 @@ function Set-SetupMode {
     $textSearch.Tag.Top = 168 + $offset
     $buttonSearch.Top = 168 + $offset
     $archControl.Top = 168 + $offset
-    $labelLang.Top = 146 + $offset
-    $buttonLang.Top = 168 + $offset
     foreach ($box in @($resultsBox, $detailsBox)) {
         $box.Top = 212 + $offset
         $box.Height = 260 - $offset
@@ -1652,9 +1595,8 @@ function Get-InDeployRState {
     param([string]$Name, [string]$Version)
     if (-not $script:Connected) { return $null }
     $exact = @("$Name $($script:Arch) $Version", "$Name $Version")
-    if ($script:Locale) { $exact += "$Name $($script:Arch) $($script:Locale) $Version"; $exact += "$Name $($script:Locale) $Version" }
     if ($script:DeployRNames | Where-Object { $_ -in $exact }) { return @{ Text = 'Yes'; Color = $Theme.Ok } }
-    $pattern = '^' + [regex]::Escape($Name) + '( (x64|x86|arm64|arm))?( [a-z]{2,3}(-[A-Za-z0-9]+)*)? [^ ]+$'
+    $pattern = '^' + [regex]::Escape($Name) + '( (x64|x86|arm64|arm))? [^ ]+$'
     if ($script:DeployRNames | Where-Object { $_ -match $pattern -or $_ -eq $Name }) { return @{ Text = 'Older version'; Color = $Theme.Warn } }
     return @{ Text = '-'; Color = $Theme.Muted }
 }
@@ -1668,27 +1610,14 @@ function Update-InDeployRColumn {
     }
 }
 
-# --- Details loading (background thread jobs, so the UI never freezes) ---
-# Details are fetched per result in the background (selected row first) with the same architecture and
-# scope AppFetchR downloads with, so the TYPE column shows what would actually be imported.
-$script:DetailsCache = @{}                                         # key: "<Id>|<arch>"
-$script:DetailsQueue = New-Object System.Collections.Generic.List[string]
+# --- Details loading (background thread job, so the UI never freezes) ---
+$script:DetailsCache = @{}
 $script:DetailsFor = $null
 $script:DetailsJob = $null
 $script:DetailsJobId = $null
-$script:DetailsJobKey = $null
 $script:CanThread = [bool](Get-Command Start-ThreadJob -ErrorAction SilentlyContinue)
 $detailsTimer = New-Object System.Windows.Forms.Timer
 $detailsTimer.Interval = 200
-
-function Get-DetailsKey { param([string]$Id) return "$Id|$($script:Arch)|$($script:Locale)" }
-function Get-CachedDetails { param([string]$Id) return $script:DetailsCache[(Get-DetailsKey $Id)] }
-
-function Test-ManualOnly {
-    # Installer types AppFetchR cannot turn into a silent DeployR install (msix, appx, zip, portable, msstore, ...)
-    param([string]$Type)
-    return [bool]($Type -and $Type.ToLowerInvariant() -notin 'msi', 'wix', 'inno', 'nullsoft', 'burn', 'exe')
-}
 
 function Show-Details {
     param([string]$Name, [string]$Id, $D)
@@ -1700,7 +1629,7 @@ function Show-Details {
         return
     }
     if (-not $D.Ok) {
-        $detDesc.Text = "Details unavailable - no $($script:Arch) installer found, or winget output not readable (non-English Windows display language?)."
+        $detDesc.Text = 'Details unavailable (winget show returned nothing readable - non-English Windows display language?).'
         foreach ($v in $detValues.Values) { $v.Text = '-'; $v.ForeColor = $Theme.Muted }
         $detLink.Text = '-'; $detLink.Tag = $null
         return
@@ -1724,121 +1653,42 @@ function Update-VendorCell {
     foreach ($r in $gridResults.Rows) { if ($r.Cells['Id'].Value -eq $Id) { $r.Cells['Vendor'].Value = $D.Publisher } }
 }
 
-$script:HiddenCount = 0
-function Update-HiddenLabel {
-    $labelSearch.Text = if ($script:HiddenCount) { "SEARCH WINGET   -   $($script:HiddenCount) unsupported hidden" } else { 'SEARCH WINGET' }
-    $tip = if ($script:HiddenCount) { "$($script:HiddenCount) app(s) hidden because their installer type (msix, appx, zip, portable, Store) can't be installed silently." } else { '' }
-    $statusTip.SetToolTip($labelSearch, $tip)
-}
-
-function Update-InstallerMarks {
-    <#
-      Fills the TYPE column. Apps whose installer AppFetchR cannot install silently (msix, appx, zip,
-      portable, Microsoft Store) are removed from the results - and from Selected apps if they were
-      ticked before their type was known. They are counted next to the SEARCH WINGET label.
-      -Id limits the update to one package; without it, all rows are refreshed.
-    #>
-    param([string]$Id)
-    $remove = @()
-    foreach ($r in $gridResults.Rows) {
-        $rid = [string]$r.Cells['Id'].Value
-        if ($Id -and $rid -ne $Id) { continue }
-        $d = Get-CachedDetails $rid
-        $type = if ($d -and $d.Ok) { [string]$d.InstallerType } else { '' }
-        $cell = $r.Cells['Type']
-        if (-not $d) { $cell.Value = '...'; $cell.Style.ForeColor = $Theme.Muted }
-        elseif (-not $type) { $cell.Value = '?'; $cell.Style.ForeColor = $Theme.Muted }
-        else {
-            $cell.Value = $type
-            $cell.Style.ForeColor = if ($type -eq 'exe') { $Theme.Warn } else { $Theme.Ok }
-        }
-        if (Test-ManualOnly $type) { $remove += , @($r, $type) }
-    }
-    foreach ($item in $remove) {
-        $r = $item[0]; $type = $item[1]
-        $rid = [string]$r.Cells['Id'].Value
-        $name = [string]$r.Cells['Name'].Value
-        $q = Find-QueueRow -Id $rid
-        if ($q -and $q.Cells['Status'].Value -in 'Pending', 'Failed') {
-            $gridQueue.Rows.Remove($q)
-            Write-Log "Removed $name from Selected apps - '$type' installers are not supported."
-        }
-        $gridResults.Rows.Remove($r)
-        $script:HiddenCount++
-    }
-    if ($remove.Count) { Update-HiddenLabel }
-    Update-ActionButtons
-}
-
 function Start-DetailsJob {
     param([string]$Id)
     $script:DetailsJobId = $Id
-    $script:DetailsJobKey = Get-DetailsKey $Id
     $block = {
-        param($PackageId, $Arch, $Locale)
-        $common = @('show', '--id', $PackageId, '--exact', '--source', 'winget', '--architecture', $Arch,
-            '--disable-interactivity', '--accept-source-agreements')
-        # Same order as the download: [locale +] machine scope, [locale], machine scope, any
-        $attempts = @()
-        if ($Locale) { $attempts += , @('--scope', 'machine', '--locale', $Locale); $attempts += , @('--locale', $Locale) }
-        $attempts += , @('--scope', 'machine'); $attempts += , @()
-        foreach ($extra in $attempts) {
-            $out = & winget.exe @common @extra 2>&1 | Out-String
-            if ($LASTEXITCODE -eq 0) { break }
-        }
-        $out
+        param($PackageId)
+        & winget.exe show --id $PackageId --exact --source winget --disable-interactivity --accept-source-agreements 2>&1 | Out-String
     }
     if ($script:CanThread) {
-        $script:DetailsJob = Start-ThreadJob -ScriptBlock $block -ArgumentList $Id, $script:Arch, $script:Locale
+        $script:DetailsJob = Start-ThreadJob -ScriptBlock $block -ArgumentList $Id
         $detailsTimer.Start()
     }
     else {
-        # Fallback without ThreadJob: synchronous, selected row only (UI pauses 1-3 s)
-        $d = ConvertFrom-WinGetShow (& $block $Id $script:Arch $script:Locale)
-        $script:DetailsCache[$script:DetailsJobKey] = $d
+        # Fallback without ThreadJob: synchronous (UI pauses 1-3 s)
+        $d = ConvertFrom-WinGetShow (& $block $Id)
+        $script:DetailsCache[$Id] = $d
         Update-VendorCell $Id $d
-        Update-InstallerMarks -Id $Id
         if ($script:DetailsFor -eq $Id) { Show-Details $detTitle.Text $Id $d }
     }
 }
 
-function Start-NextDetailsJob {
-    # One job at a time: the selected row first, then the remaining search results in order
-    if ($script:DetailsJob -or -not $script:CanThread) { return }
-    $next = $null
-    if ($script:DetailsFor -and -not (Get-CachedDetails $script:DetailsFor)) { $next = $script:DetailsFor }
-    while (-not $next -and $script:DetailsQueue.Count -gt 0) {
-        $candidate = $script:DetailsQueue[0]
-        $script:DetailsQueue.RemoveAt(0)
-        if (-not (Get-CachedDetails $candidate)) { $next = $candidate }
-    }
-    if ($next) { Start-DetailsJob $next } else { $detailsTimer.Stop() }
-}
-
-function Restart-DetailsPrefetch {
-    $script:DetailsQueue.Clear()
-    foreach ($r in $gridResults.Rows) { $script:DetailsQueue.Add([string]$r.Cells['Id'].Value) }
-    Start-NextDetailsJob
-}
-
 $detailsTimer.Add_Tick({
     $job = $script:DetailsJob
-    if (-not $job) { Start-NextDetailsJob; return }
+    if (-not $job) { $detailsTimer.Stop(); return }
     if ($job.State -notin 'Completed', 'Failed', 'Stopped') { return }
     $text = try { Receive-Job $job -ErrorAction SilentlyContinue | Out-String } catch { '' }
     Remove-Job $job -Force -ErrorAction SilentlyContinue
     $id = $script:DetailsJobId
-    $key = $script:DetailsJobKey
     $script:DetailsJob = $null
+    $detailsTimer.Stop()
     $d = ConvertFrom-WinGetShow $text
-    $script:DetailsCache[$key] = $d
-    if ($key -eq (Get-DetailsKey $id)) {
-        # Result still matches the selected architecture
-        Update-VendorCell $id $d
-        Update-InstallerMarks -Id $id
-        if ($script:DetailsFor -eq $id) { Show-Details $detTitle.Text $id $d }
+    $script:DetailsCache[$id] = $d
+    Update-VendorCell $id $d
+    if ($script:DetailsFor -eq $id) { Show-Details $detTitle.Text $id $d }
+    elseif ($script:DetailsFor -and -not $script:DetailsCache.ContainsKey($script:DetailsFor)) {
+        Start-DetailsJob $script:DetailsFor   # user moved on while loading - fetch the latest selection
     }
-    Start-NextDetailsJob
 })
 
 $gridResults.Add_SelectionChanged({
@@ -1847,10 +1697,9 @@ $gridResults.Add_SelectionChanged({
     $id = [string]$row.Cells['Id'].Value
     $name = [string]$row.Cells['Name'].Value
     $script:DetailsFor = $id
-    $cached = Get-CachedDetails $id
-    if ($cached) { Show-Details $name $id $cached; return }
+    if ($script:DetailsCache.ContainsKey($id)) { Show-Details $name $id $script:DetailsCache[$id]; return }
     Show-Details $name $id $null
-    if ($script:CanThread) { Start-NextDetailsJob } elseif (-not $script:DetailsJob) { Start-DetailsJob $id }
+    if (-not $script:DetailsJob) { Start-DetailsJob $id }
 })
 
 # ---------------------------------------------------------------------------
@@ -1878,87 +1727,29 @@ $buttonBrowse.Add_Click({
 $textRoot.Add_Leave({ if ((Get-CleanPath $textRoot.Text) -ne $script:ValidRoot) { [void](Update-RootField $textRoot.Text) } })
 $textRoot.Add_KeyDown({ if ($_.KeyCode -eq 'Enter') { $_.SuppressKeyPress = $true; [void](Update-RootField $textRoot.Text) } })
 
-# --- Search runs in a background thread so the window stays responsive (spinner in the results) ---
-$script:SearchJob = $null
-$script:SearchQuery = $null
-$searchTimer = New-Object System.Windows.Forms.Timer
-$searchTimer.Interval = 40
-
-function Set-SearchBusy {
-    param([bool]$Busy)
-    $gridResults.Tag.Loading = $Busy
-    $gridResults.Tag.Angle = 0
-    $buttonSearch.Enabled = -not $Busy
-    if ($Busy) { $searchTimer.Start() } else { $searchTimer.Stop() }
-    $gridResults.Invalidate()
-}
-
-function Show-SearchResults {
-    param([string]$Query, $Found)
-    $Found = @($Found)
-    foreach ($pkg in $Found) {
-        $isQueued = [bool](Find-QueueRow -Id $pkg.Id)
-        # Vendor: real publisher if already loaded, otherwise the publisher part of the winget Id
-        $cached = Get-CachedDetails $pkg.Id
-        $vendor = if ($cached -and $cached.Publisher) { $cached.Publisher } else { ($pkg.Id -split '\.')[0] }
-        [void]$gridResults.Rows.Add($isQueued, $pkg.Name, $vendor, $pkg.Id, $pkg.Version, '...', '')
-    }
-    Update-InDeployRColumn
-    Update-InstallerMarks
-    Restart-DetailsPrefetch
-    Set-GridHint $gridResults "No apps found for '$Query'"
-    # Short on purpose (fits the status line); "not connected" is already shown under the passcode field
-    Set-Status "$($Found.Count) result(s) - unsupported types are hidden as they're checked."
-}
-
-function Show-SearchError {
-    param([string]$Message)
-    Set-GridHint $gridResults 'Search failed - see the activity log'
-    Set-Status 'Search failed. See log.' $Theme.Err
-    Write-Log "Search error: $Message" -IsError
-}
-
-$searchTimer.Add_Tick({
-    $gridResults.Tag.Angle = ($gridResults.Tag.Angle + 24) % 360
-    $gridResults.Invalidate()
-    $job = $script:SearchJob
-    if (-not $job -or $job.State -notin 'Completed', 'Failed', 'Stopped') { return }
-    $query = $script:SearchQuery
-    $script:SearchJob = $null
-    try {
-        $found = Receive-Job $job -ErrorAction Stop
-        Set-SearchBusy $false
-        Show-SearchResults $query $found
-    }
-    catch {
-        Set-SearchBusy $false
-        Show-SearchError $_.Exception.Message
-    }
-    finally { Remove-Job $job -Force -ErrorAction SilentlyContinue }
-})
-
 $doSearch = {
     $query = $textSearch.Text.Trim()
-    if (-not $query -or $script:SearchJob) { return }
+    if (-not $query) { return }
     Set-Status "Searching winget for '$query'..." $Theme.Accent
     $gridResults.Rows.Clear()
-    $script:HiddenCount = 0
-    Update-HiddenLabel
-    Set-GridHint $gridResults "Searching winget for '$query'..."
-    if ($script:CanThread) {
-        $script:SearchQuery = $query
-        $script:SearchJob = Start-ThreadJob -ArgumentList $query -ScriptBlock {
-            param($Query)
-            Import-Module Microsoft.WinGet.Client -ErrorAction Stop
-            Find-WinGetPackage -Query $Query -Source winget -Count 100 -ErrorAction Stop |
-                ForEach-Object { [pscustomobject]@{ Name = $_.Name; Id = $_.Id; Version = [string]$_.Version } }
+    Set-GridHint $gridResults 'Searching...' 
+    try {
+        $found = @(Find-WinGetPackage -Query $query -Source winget -Count 100)
+        foreach ($pkg in $found) {
+            $isQueued = [bool](Find-QueueRow -Id $pkg.Id)
+            # Vendor: real publisher if already loaded, otherwise the publisher part of the winget Id
+            $vendor = if ($script:DetailsCache[$pkg.Id].Publisher) { $script:DetailsCache[$pkg.Id].Publisher } else { ($pkg.Id -split '\.')[0] }
+            [void]$gridResults.Rows.Add($isQueued, $pkg.Name, $vendor, $pkg.Id, $pkg.Version, '')
         }
-        Set-SearchBusy $true
+        Update-InDeployRColumn
+        Set-GridHint $gridResults "No apps found for '$query'"
+        $hintConn = if ($script:Connected) { '' } else { ' Connect to DeployR to see which apps are already imported.' }
+        Set-Status "$($found.Count) result(s). Click a row for details; tick, double-click or press Space to select.$hintConn"
     }
-    else {
-        # Fallback without ThreadJob: synchronous search (window pauses until done)
-        try { Show-SearchResults $query (Find-WinGetPackage -Query $query -Source winget -Count 100) }
-        catch { Show-SearchError $_.Exception.Message }
+    catch {
+        Set-GridHint $gridResults 'Search failed - see the activity log'
+        Set-Status 'Search failed. See log.' $Theme.Err
+        Write-Log "Search error: $($_.Exception.Message)" -IsError
     }
 }
 $buttonSearch.Add_Click($doSearch)
@@ -1981,17 +1772,7 @@ $gridResults.Add_CellPainting({
     $path = New-RoundedPath -Rect $rect -Radius 5
     $checked = ($e.Value -eq $true)
     $hover = ($script:HoverPickRow -eq $e.RowIndex)
-    $blocked = ($s.Rows[$e.RowIndex].Tag -eq 'blocked')
-    if ($blocked -and -not $checked) {
-        # Not selectable: dim box with a dash
-        $brush = New-Object System.Drawing.SolidBrush($Theme.Panel)
-        $g.FillPath($brush, $path); $brush.Dispose()
-        $pen = New-Object System.Drawing.Pen($Theme.Header, 1.5)
-        $g.DrawPath($pen, $path); $pen.Dispose()
-        $pen = New-Object System.Drawing.Pen($Theme.Border, 2)
-        $g.DrawLine($pen, [float]($x + 5), [float]($y + 9), [float]($x + 13), [float]($y + 9)); $pen.Dispose()
-    }
-    elseif ($checked) {
+    if ($checked) {
         $brush = New-Object System.Drawing.SolidBrush($(if ($hover) { $Theme.AccentHov } else { $Theme.Accent }))
         $g.FillPath($brush, $path); $brush.Dispose()
         $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 2)
@@ -2031,15 +1812,7 @@ $gridResults.Add_CellMouseLeave({
 function Switch-Pick {
     param([int]$RowIndex)
     if ($RowIndex -lt 0 -or $RowIndex -ge $gridResults.RowCount) { return }
-    $row = $gridResults.Rows[$RowIndex]
-    $cell = $row.Cells['Pick']
-    if ($row.Tag -eq 'blocked' -and -not ($cell.Value -eq $true)) {
-        Set-Status "Not selectable: $($row.Cells['Name'].Value) ($($row.Cells['Type'].Value) - no silent install)" $Theme.Warn
-        $msg = "$($row.Cells['Name'].Value) uses a '$($row.Cells['Type'].Value)' installer, which AppFetchR cannot install silently, " +
-        'so it cannot be selected. Add it to DeployR manually if you need it.'
-        if ($msg -ne $script:LastBlockedMessage) { Write-Log $msg; $script:LastBlockedMessage = $msg }   # no repeats on repeated clicks
-        return
-    }
+    $cell = $gridResults.Rows[$RowIndex].Cells['Pick']
     $cell.Value = -not ($cell.Value -eq $true)     # fires CellValueChanged -> queue update
 }
 # Click the box (anywhere in the cell) to toggle; double-click a row or press Space too
@@ -2065,7 +1838,6 @@ $gridResults.Add_CellValueChanged({
         $i = $gridQueue.Rows.Add($row.Cells['Name'].Value, $id, $row.Cells['Version'].Value, '', '', '')
         Set-RowStatus $gridQueue.Rows[$i] 'Pending'
         Update-TargetColumn
-        Update-InstallerMarks -Id $id
         $gridQueue.ClearSelection()
         Update-ActionButtons
     }
@@ -2081,257 +1853,6 @@ $buttonRemove.Add_Click({
         foreach ($r in $gridResults.Rows) { if ($r.Cells['Id'].Value -eq $id) { $r.Cells['Pick'].Value = $false } }
     }
 })
-
-# --- Language picker: dark popup with search box + slim-scrolling list ---
-$script:LanguageList = $null
-function Get-LanguageList {
-    if (-not $script:LanguageList) {
-        $list = New-Object System.Collections.Generic.List[object]
-        $list.Add([pscustomobject]@{ Code = ''; Name = "Default - the installer's own language (usually multilingual)" })
-        [System.Globalization.CultureInfo]::GetCultures([System.Globalization.CultureTypes]::SpecificCultures) |
-            Where-Object { $_.Name } | Sort-Object Name |
-            ForEach-Object { $list.Add([pscustomobject]@{ Code = $_.Name; Name = $_.EnglishName }) }
-        $script:LanguageList = $list
-    }
-    return $script:LanguageList
-}
-
-function Set-AppLanguage {
-    param([string]$Code)
-    if ($Code -eq $script:Locale) { return }
-    $script:Locale = $Code
-    Update-LanguageButton
-    Save-Settings
-    Update-TargetColumn
-    Update-InDeployRColumn
-    $shown = if ($Code) { $Code } else { 'Default' }
-    Write-Log "Language set to $shown. Apps without a $shown installer use their default installer."
-    if ($script:HiddenCount -and $textSearch.Text.Trim() -and -not $script:SearchJob) { & $doSearch }
-    else { Update-InstallerMarks; Restart-DetailsPrefetch }
-}
-
-# The list is drawn entirely by the script on a double-buffered PictureBox (no grid control):
-# rounded highlights, no separator lines, own slim scrollbar, mouse wheel and keyboard support.
-function Get-LangMetrics {
-    $lp = $script:LP
-    $visible = [Math]::Max(1, [int][Math]::Floor($lp.Canvas.Height / $lp.RowH))
-    $max = [Math]::Max(0, $lp.Items.Count - $visible)
-    return @{ Visible = $visible; Max = $max }
-}
-
-function Set-LangTop {
-    param([int]$Top)
-    $m = Get-LangMetrics
-    $script:LP.Top = [Math]::Min([Math]::Max(0, $Top), $m.Max)
-    $script:LP.Canvas.Invalidate()
-}
-
-function Set-LangSelection {
-    # Select an item and scroll it into view
-    param([int]$Index)
-    $lp = $script:LP
-    if ($lp.Items.Count -eq 0) { $lp.Sel = -1; $lp.Canvas.Invalidate(); return }
-    $lp.Sel = [Math]::Min([Math]::Max(0, $Index), $lp.Items.Count - 1)
-    $m = Get-LangMetrics
-    if ($lp.Sel -lt $lp.Top) { Set-LangTop $lp.Sel }
-    elseif ($lp.Sel -ge $lp.Top + $m.Visible) { Set-LangTop ($lp.Sel - $m.Visible + 1) }
-    else { $lp.Canvas.Invalidate() }
-}
-
-function Update-LanguageRows {
-    # Filters by code or English name; pre-selects the current language (or the first match)
-    param([string]$Filter)
-    $lp = $script:LP
-    $f = $Filter.Trim()
-    $lp.Items = @(Get-LanguageList | Where-Object {
-            -not $f -or $_.Code -like "*$f*" -or $_.Name -like "*$f*" -or (-not $_.Code -and 'default' -like "*$f*")
-        })
-    $sel = 0
-    for ($i = 0; $i -lt $lp.Items.Count; $i++) { if ($lp.Items[$i].Code -eq $script:Locale) { $sel = $i; break } }
-    $lp.Hover = -1
-    $lp.Top = 0
-    Set-LangSelection $sel
-    Set-LangTop ($lp.Sel - 3)
-}
-
-function Select-LanguageRow {
-    $lp = $script:LP
-    if ($lp.Sel -lt 0 -or $lp.Sel -ge $lp.Items.Count) { return }
-    $code = [string]$lp.Items[$lp.Sel].Code
-    $lp.Pop.Close()
-    Set-AppLanguage $code
-}
-
-$script:LangClosedAt = [datetime]::MinValue
-
-function Set-RoundedPopup {
-    <#
-      Rounded popup that does not depend on Windows' own rounding (which is off in VMs / RDP without a GPU):
-      the window is clipped to a rounded shape, and the surface panel paints a smooth 1 px border along it.
-    #>
-    param([System.Windows.Forms.Form]$Popup, [System.Windows.Forms.Panel]$Surface, [float]$Radius = 10)
-    $Popup.BackColor = $Theme.Panel
-    $path = New-RoundedPath -Rect (New-Object System.Drawing.RectangleF(0, 0, $Popup.Width, $Popup.Height)) -Radius $Radius
-    $Popup.Region = New-Object System.Drawing.Region($path)
-    $Surface.Tag = @{ Radius = $Radius }
-    $Surface.Add_Paint({
-        param($s, $e)
-        $g = $e.Graphics
-        $g.SmoothingMode = 'AntiAlias'
-        $rect = New-Object System.Drawing.RectangleF(0.5, 0.5, ($s.Width - 1.5), ($s.Height - 1.5))
-        $border = New-RoundedPath -Rect $rect -Radius $s.Tag.Radius
-        $pen = New-Object System.Drawing.Pen($Theme.Muted, 1)
-        $g.DrawPath($pen, $border); $pen.Dispose(); $border.Dispose()
-    })
-}
-
-function Show-LanguagePicker {
-    # Toggle: a click on the button while the picker is open closes it. (That click first deactivates the
-    # picker, which closes it - so don't reopen it if it was closed a moment ago.)
-    if ($script:LP -and $script:LP.Pop -and -not $script:LP.Pop.IsDisposed) { $script:LP.Pop.Close(); return }
-    if (((Get-Date) - $script:LangClosedAt).TotalMilliseconds -lt 300) { return }
-
-    $pop = New-Object System.Windows.Forms.Form
-    $pop.FormBorderStyle = 'None'
-    $pop.ShowInTaskbar = $false
-    $pop.StartPosition = 'Manual'
-    $pop.Size = New-Object System.Drawing.Size(320, 360)
-    $pop.KeyPreview = $true
-    $pop.Font = $FontNormal
-    $pop.Location = $buttonLang.PointToScreen((New-Object System.Drawing.Point(($buttonLang.Width - 320), ($buttonLang.Height + 4))))
-
-    $inner = New-Object System.Windows.Forms.Panel
-    $inner.Dock = 'Fill'
-    $inner.BackColor = $Theme.Panel
-    $pop.Controls.Add($inner)
-    Set-RoundedPopup -Popup $pop -Surface $inner
-
-    $search = New-ThemedTextBox -X 10 -Y 10 -W 298 -Parent $inner
-    $search.PlaceholderText = 'Search language or code, e.g. latv, de-DE'
-
-    $canvas = New-Object System.Windows.Forms.PictureBox      # double-buffered by default - no flicker
-    $canvas.Location = New-Object System.Drawing.Point(6, 52)
-    $canvas.Size = New-Object System.Drawing.Size(306, 298)
-    $canvas.BackColor = $Theme.Panel
-    $canvas.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $inner.Controls.Add($canvas)
-
-    $script:LP = @{ Pop = $pop; Search = $search; Canvas = $canvas; Items = @(); Sel = -1; Hover = -1; Top = 0;
-        RowH = 28; BarW = 12; Drag = $false; DragOffset = 0; ThumbY = 0; ThumbH = 0 }
-
-    $canvas.Add_Paint({
-        param($s, $e)
-        $lp = $script:LP
-        $g = $e.Graphics
-        $g.Clear($Theme.Panel)
-        $m = Get-LangMetrics
-        $listW = $s.Width - $lp.BarW
-        $flags = [System.Windows.Forms.TextFormatFlags]'VerticalCenter, SingleLine, EndEllipsis, NoPrefix'
-        for ($row = 0; $row -le $m.Visible; $row++) {
-            $i = $lp.Top + $row
-            if ($i -ge $lp.Items.Count) { break }
-            $item = $lp.Items[$i]
-            $y = $row * $lp.RowH
-            if ($i -eq $lp.Sel -or $i -eq $lp.Hover) {
-                $g.SmoothingMode = 'AntiAlias'
-                $r = New-Object System.Drawing.RectangleF(2, ($y + 2), ($listW - 4), ($lp.RowH - 4))
-                $path = New-RoundedPath -Rect $r -Radius 6
-                $fill = if ($i -eq $lp.Sel) { $Theme.Selection } else { $Theme.Header }
-                $b = New-Object System.Drawing.SolidBrush($fill); $g.FillPath($b, $path); $b.Dispose(); $path.Dispose()
-            }
-            $code = if ($item.Code) { $item.Code } else { 'Default' }
-            $codeColor = if ($item.Code -eq $script:Locale -and $i -ne $lp.Sel) { $Theme.Accent } else { $Theme.Text }
-            [System.Windows.Forms.TextRenderer]::DrawText($g, $code, $FontSmall,
-                (New-Object System.Drawing.Rectangle(10, $y, 82, $lp.RowH)), $codeColor, $flags)
-            [System.Windows.Forms.TextRenderer]::DrawText($g, $item.Name, $FontSmall,
-                (New-Object System.Drawing.Rectangle(96, $y, ($listW - 102), $lp.RowH)), $Theme.Muted, $flags)
-        }
-        if ($lp.Items.Count -eq 0) {
-            [System.Windows.Forms.TextRenderer]::DrawText($g, 'No matching language', $FontNormal,
-                (New-Object System.Drawing.Rectangle(0, 0, $listW, 60)), $Theme.Muted, [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter')
-        }
-        if ($m.Max -gt 0) {
-            # Slim scrollbar thumb
-            $g.SmoothingMode = 'AntiAlias'
-            $thumbH = [Math]::Max(28, [int]($s.Height * $m.Visible / $lp.Items.Count))
-            $thumbY = [int](($s.Height - $thumbH) * $lp.Top / $m.Max)
-            $color = if ($lp.Drag) { $Theme.Muted } else { $Theme.Border }
-            $path = New-RoundedPath -Rect (New-Object System.Drawing.RectangleF(($s.Width - 9), ($thumbY + 1), 6, ($thumbH - 2))) -Radius 3
-            $b = New-Object System.Drawing.SolidBrush($color); $g.FillPath($b, $path); $b.Dispose(); $path.Dispose()
-            $lp.ThumbY = $thumbY; $lp.ThumbH = $thumbH
-        }
-    })
-    $canvas.Add_MouseMove({
-        param($s, $e)
-        $lp = $script:LP
-        if ($lp.Drag) {
-            $m = Get-LangMetrics
-            $ratio = ($e.Y - $lp.DragOffset) / [Math]::Max(1, ($s.Height - $lp.ThumbH))
-            Set-LangTop ([int][Math]::Round($ratio * $m.Max))
-            return
-        }
-        $hover = if ($e.X -lt $s.Width - $lp.BarW) { $lp.Top + [int][Math]::Floor($e.Y / $lp.RowH) } else { -1 }
-        if ($hover -ge $lp.Items.Count) { $hover = -1 }
-        if ($hover -ne $lp.Hover) { $lp.Hover = $hover; $s.Invalidate() }
-    })
-    $canvas.Add_MouseLeave({ $script:LP.Hover = -1; $script:LP.Canvas.Invalidate() })
-    $canvas.Add_MouseDown({
-        param($s, $e)
-        $lp = $script:LP
-        if ($e.X -ge $s.Width - $lp.BarW -and (Get-LangMetrics).Max -gt 0) {
-            # Scrollbar: drag the thumb, or jump when clicking the track
-            if ($e.Y -lt $lp.ThumbY -or $e.Y -gt $lp.ThumbY + $lp.ThumbH) {
-                $m = Get-LangMetrics
-                $ratio = ($e.Y - $lp.ThumbH / 2) / [Math]::Max(1, ($s.Height - $lp.ThumbH))
-                Set-LangTop ([int][Math]::Round($ratio * $m.Max))
-                $lp.DragOffset = [int]($lp.ThumbH / 2)
-            }
-            else { $lp.DragOffset = $e.Y - $lp.ThumbY }
-            $lp.Drag = $true
-            $s.Invalidate()
-        }
-    })
-    $canvas.Add_MouseUp({
-        param($s, $e)
-        $lp = $script:LP
-        if ($lp.Drag) { $lp.Drag = $false; $s.Invalidate(); return }
-        if ($e.Button -eq 'Left' -and $lp.Hover -ge 0) { $lp.Sel = $lp.Hover; Select-LanguageRow }
-    })
-    $wheel = {
-        param($s, $e)
-        if ($e -is [System.Windows.Forms.HandledMouseEventArgs]) { $e.Handled = $true }
-        $step = if ($e.Delta -gt 0) { -3 } else { 3 }
-        Set-LangTop ($script:LP.Top + $step)
-    }
-    $canvas.Add_MouseWheel($wheel)
-    $search.Add_MouseWheel($wheel)
-
-    $search.Add_TextChanged({ Update-LanguageRows $script:LP.Search.Text })
-    $pop.Add_KeyDown({
-        param($s, $e)
-        $lp = $script:LP
-        $m = Get-LangMetrics
-        switch ($e.KeyCode) {
-            'Escape' { $e.Handled = $true; $lp.Pop.Close() }
-            'Enter' { $e.Handled = $true; $e.SuppressKeyPress = $true; Select-LanguageRow }
-            'Down' { $e.Handled = $true; Set-LangSelection ($lp.Sel + 1) }
-            'Up' { $e.Handled = $true; Set-LangSelection ($lp.Sel - 1) }
-            'PageDown' { $e.Handled = $true; Set-LangSelection ($lp.Sel + $m.Visible) }
-            'PageUp' { $e.Handled = $true; Set-LangSelection ($lp.Sel - $m.Visible) }
-        }
-    })
-    # Non-modal: clicking anywhere else (main window included) deactivates the picker and closes it
-    $pop.Add_Deactivate({ if ($script:LP -and $script:LP.Pop -and -not $script:LP.Pop.IsDisposed) { $script:LP.Pop.Close() } })
-    $pop.Add_FormClosed({
-        $script:LangClosedAt = Get-Date
-        $closed = $script:LP.Pop
-        $script:LP = $null
-        $closed.Dispose()
-    })
-    $pop.Add_Shown({ Update-LanguageRows ''; $script:LP.Search.Focus() })
-    $pop.Show($form)
-}
-$buttonLang.Add_Click({ Show-LanguagePicker })
 
 # Connect / passcode
 $buttonConnect.Add_Click({ [void](Connect-AppFetchR) })
@@ -2356,7 +1877,6 @@ $form.Add_KeyDown({
 $form.Add_FormClosing({
     Save-Settings
     if ($script:DetailsJob) { Remove-Job $script:DetailsJob -Force -ErrorAction SilentlyContinue }
-    if ($script:SearchJob) { Remove-Job $script:SearchJob -Force -ErrorAction SilentlyContinue }
 })
 
 $buttonRun.Add_Click({
@@ -2395,9 +1915,8 @@ $buttonRun.Add_Click({
         }
     }
     $arch = $script:Arch
-    $locale = $script:Locale
 
-    $controls = @($buttonRun, $buttonSearch, $buttonRemove, $buttonBrowse, $buttonModuleBrowse, $buttonSetup, $buttonConnect, $archControl, $buttonLang)
+    $controls = @($buttonRun, $buttonSearch, $buttonRemove, $buttonBrowse, $buttonModuleBrowse, $buttonSetup, $buttonConnect, $archControl)
     foreach ($ctl in $controls) { $ctl.Enabled = $false }
     $script:Busy = $true
     try {
@@ -2434,25 +1953,17 @@ $buttonRun.Add_Click({
                 else {
                     New-Item -ItemType Directory -Path $pkgDir -Force | Out-Null
                     Write-Log "$name ${version}: winget download -> $pkgDir"
-                    $dlBase = @('download', '--id', $id, '--exact', '--version', $version, '--source', 'winget',
-                        '--architecture', $arch, '--download-directory', $pkgDir,
-                        '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
-                    # Order: [language +] machine scope, [language], machine scope, any scope
-                    $attempts = @()
-                    if ($locale) {
-                        $attempts += , @{ Args = @('--scope', 'machine', '--locale', $locale); Text = "$locale, machine scope" }
-                        $attempts += , @{ Args = @('--locale', $locale); Text = "$locale, any scope" }
+                    $out = & winget.exe download --id $id --exact --version $version --source winget `
+                        --architecture $arch --scope machine --download-directory $pkgDir `
+                        --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | Out-String
+                    if ($LASTEXITCODE -ne 0) {
+                        # Some packages have no machine-scope installer; retry without --scope
+                        Write-Log "$name ${version}: retry without --scope (exit $LASTEXITCODE)"
+                        $out = & winget.exe download --id $id --exact --version $version --source winget `
+                            --architecture $arch --download-directory $pkgDir `
+                            --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | Out-String
+                        if ($LASTEXITCODE -ne 0) { throw "winget download failed (exit $LASTEXITCODE): $out" }
                     }
-                    $attempts += , @{ Args = @('--scope', 'machine'); Text = 'default language, machine scope' }
-                    $attempts += , @{ Args = @(); Text = 'default language, any scope' }
-                    $ok = $false
-                    foreach ($attempt in $attempts) {
-                        $extra = $attempt.Args
-                        $out = & winget.exe @dlBase @extra 2>&1 | Out-String
-                        if ($LASTEXITCODE -eq 0) { $ok = $true; break }
-                        Write-Log "$name ${version}: no installer for $($attempt.Text) (exit $LASTEXITCODE) - trying next option"
-                    }
-                    if (-not $ok) { throw "winget download failed (exit $LASTEXITCODE): $out" }
                 }
 
                 $manifestFile = Get-ChildItem -LiteralPath $pkgDir -File -Filter '*.yaml' | Select-Object -First 1
@@ -2485,13 +1996,7 @@ $buttonRun.Add_Click({
                 Write-Log "$name ${version}: [$type] $($result.Command)"
 
                 # 4. DeployR - one Content Item per "<Name> <arch> <version>"; never overwrite
-                $instLocale = [string](Get-ManifestValue -Installer $installer -Manifest $manifest -Key 'InstallerLocale')
-                $nameLocale = ''
-                if ($locale) {
-                    if ($instLocale -and ($instLocale -eq $locale -or $instLocale.Split('-')[0] -eq $locale.Split('-')[0])) { $nameLocale = $instLocale }
-                    else { Write-Log "$name ${version}: no $locale installer in winget - imported the default (multilingual) installer" }
-                }
-                $info = Get-DeployRAppInfo -Name $name -Version $version -Id $id -Manifest $manifest -Installer $installer -InstallerType $type -Locale $nameLocale
+                $info = Get-DeployRAppInfo -Name $name -Version $version -Id $id -Manifest $manifest -Installer $installer -InstallerType $type
                 $appName = $info.DisplayName
                 Set-RowStatus $row 'Uploading'
                 Set-Status "$counter Uploading $appName to DeployR..." $Theme.Accent
