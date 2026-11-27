@@ -2,7 +2,11 @@
 
 **WinGet application importer for 2Pint DeployR.** Search the winget catalog, tick the apps you need, and AppFetchR downloads them, verifies them, builds a silent install command and creates ready-to-deploy DeployR Application content items. It's a PowerShell 7 GUI with a dark theme.
 
-> Community tool. Not an official 2Pint Software product and not supported by 2Pint.
+> [!IMPORTANT]
+> Community tool. Not an official 2Pint Software product and not supported by 2Pint. Use at your own risk, and test on a non-production DeployR server first.
+
+> [!WARNING]
+> **Tested on Windows Server 2025.** On other Windows versions, winget support varies; see [Compatibility](#compatibility). On Windows Server 2022, winget is **experimental** (not officially supported by Microsoft), and AppFetchR's automatic winget setup there changes the server for all users.
 
 ![DeployR AppFetchR main window](images/appfetchr.png)
 <sub>Illustration of the v1.3.0 main window with example data: 7-Zip added, NanaZip (MSIX) marked Manual, 7-Zip ZS pending.</sub>
@@ -31,8 +35,27 @@
 - Internet access to winget sources and vendor download sites
 - The DeployR passcode (set on the DeployR server under *Configure DeployR > Security Settings*)
 
-### Windows Server
-winget is officially available on Windows 10/11 and Windows Server 2025. On **Windows Server 2022** it works only after App Installer is provisioned manually with its licence; Microsoft treats this as experimental. **Server Core is not supported.** Without that step, winget fails with *"No applicable app licenses found"*. **AppFetchR can do the setup automatically:** with administrator rights (it offers to restart itself elevated), it downloads App Installer, its licence and dependencies from the official winget-cli GitHub release, verifies their hashes and provisions them for all users. This changes the server, so do it deliberately on production systems.
+## Compatibility
+
+| Operating system | winget status (Microsoft) | AppFetchR status |
+|---|---|---|
+| **Windows Server 2025** (Desktop Experience) | Supported, included and updated via Windows Update | ✅ **Tested** |
+| Windows 11 | Supported (App Installer from the Microsoft Store) | Expected to work, not yet tested |
+| Windows 10 1809 or later | Supported (App Installer from the Microsoft Store) | Expected to work, not yet tested |
+| **Windows Server 2022** (Desktop Experience) | ⚠️ **Experimental**, not officially supported; needs manual licence provisioning | Automatic winget setup included, **not yet verified** |
+| Windows Server 2019 and older | ❌ Not supported | Not supported |
+| Windows Server Core (any version) | ❌ Not supported | Not supported |
+
+> [!CAUTION]
+> **Windows Server 2022:** out of the box, winget fails with *"No applicable app licenses found"*, because there is no Microsoft Store to license App Installer. AppFetchR detects this and can set winget up automatically. With administrator rights (it offers to restart itself elevated), it:
+> - downloads App Installer, its licence and its dependencies from the official [winget-cli GitHub release](https://github.com/microsoft/winget-cli/releases)
+> - verifies their SHA256 hashes
+> - provisions them **machine-wide for all users** (`Add-AppxProvisionedPackage`)
+>
+> This changes the server and can only be undone by an administrator (`Remove-AppxProvisionedPackage`). Do it deliberately, and preferably not first on a production DeployR server. If the automatic setup fails, AppFetchR shows the manual steps.
+
+> [!TIP]
+> If winget is a problem on your server, running AppFetchR on a Windows 10/11 or Server 2025 admin machine may avoid it. This needs the DeployR client (DeployR.Utility module) on that machine, able to reach your DeployR server. Running AppFetchR remotely like this has not been tested yet.
 
 ## Quick start
 ```powershell
@@ -56,7 +79,7 @@ Only validated values are saved. **The passcode is never stored.**
 
 ## Good to know
 - **Imported items are created as Active** on the DeployR server you connect to. Test with a non-critical app, or on a test server, first.
-- **Updating winget from the tool** (`Repair-WinGetPackageManager`) changes winget for the whole machine.
+- **Installing or updating winget from the tool** (`Repair-WinGetPackageManager` on Windows 10/11, licence provisioning on Windows Server) changes winget for the whole machine.
 - **winget packages** come from the community-moderated winget-pkgs repository. The hash check proves the file matches its manifest, not that the vendor's installer is safe. Import only applications approved in your organisation.
 - **Apps without a predictable silent install** (zip, portable, msix/appx, exe without a Silent switch) are marked **Manual** and skipped. Their files stay in the version folder.
 - **The details panel** reads `winget show`, which uses the Windows display language. On non-English systems the panel may show "Details unavailable"; search and import are not affected.
