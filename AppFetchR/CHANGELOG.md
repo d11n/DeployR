@@ -4,6 +4,12 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 1.5.0
+- The content version description now ends with `Source: <folder>` (the version folder under the source root), so cleanup tools (such as the upcoming DeployR KeepR) can find and verify the source folder when a version is deleted.
+
+## 1.4.1
+- Fixed: msi/wix install commands could end in `/norestart /norestart` when the winget Silent switch already contains `/norestart`. It is now added only once.
+
 ## 1.4.0
 ### Search
 - winget search runs in the background. The window stays responsive, and a spinner shows in the results while it searches.

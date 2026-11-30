@@ -23,6 +23,7 @@
   - verifies the **SHA256** hash against the manifest (if it doesn't match, nothing is uploaded)
   - builds the **silent install command** (msi, wix, inno, nullsoft, burn, and exe installers with a Silent switch)
   - creates a DeployR content item named `<Name> <arch> <version>` (e.g. `7-Zip x64 26.06`), with a description taken from the manifest
+  - records the source folder in the content version description (`... Source: <folder>`), so cleanup tools can find it later
 - **Never overwrites** DeployR content and **never deletes** files.
 - **Validated, remembered setup**:
   - the DeployR.Utility path is found automatically
