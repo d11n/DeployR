@@ -5,7 +5,7 @@ PowerShell tools that make working with **2Pint DeployR** faster.
 > [!IMPORTANT]
 > Community tools. Not official 2Pint Software products and not supported by 2Pint. Use at your own risk, and test on a non-production DeployR server first.
 
-<a href="AppFetchR/"><img src="AppFetchR/images/appfetchr-v1.4.0.png" alt="DeployR AppFetchR" width="720"></a>
+<a href="AppFetchR/"><img src="AppFetchR/images/appfetchr-v1.5.0.png" alt="DeployR AppFetchR" width="720"></a>
 
 | Tool | What it does |
 |---|---|
