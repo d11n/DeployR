@@ -38,8 +38,8 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.4.0
-    Date        : 2026-11-27
+    Version     : 1.5.0
+    Date        : 2026-11-30
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
     License     : GNU General Public License v3.0 (GPL-3.0) - see LICENSE in the repository
@@ -92,7 +92,7 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.4.0'
+$AppVersion = '1.5.0'
 $AppTitle = 'DeployR AppFetchR'
 $AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
@@ -637,7 +637,9 @@ function Get-SilentInstallCommand {
     switch ($InstallerType.ToLowerInvariant()) {
         { $_ -in 'msi', 'wix' } {
             $sw = if ($silent) { $silent } else { '/qn' }
-            $cmd = "msiexec.exe /i `"$FileName`" $sw /norestart"
+            # winget's Silent switch for msi/wix often already contains /norestart - don't add it twice
+            $cmd = "msiexec.exe /i `"$FileName`" $sw"
+            if ($sw -notmatch '(?i)(^|\s)/norestart(\s|$)') { $cmd += ' /norestart' }
         }
         'inno' {
             $sw = if ($silent) { $silent } else { '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' }
@@ -2620,8 +2622,9 @@ $buttonRun.Add_Click({
                     $allItems += $newItem
                 }
 
+                # "Source: <folder>" lets DeployR KeepR find this source folder later (it still verifies the files)
                 $newVersion = New-DeployRContentItemVersion -ContentItemId $contentId -Status 'Active' `
-                    -Description $info.VersionDescription -SourceFolder $pkgDir -InstallationCommandLine $result.Command
+                    -Description "$($info.VersionDescription). Source: $pkgDir" -SourceFolder $pkgDir -InstallationCommandLine $result.Command
                 Set-RowStatus $row 'Done'
                 $added++
                 $notes = @("$type installer, SHA256 verified") + $notes
