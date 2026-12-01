@@ -3277,7 +3277,9 @@ $summaryBox.Add_Paint({
                 $pen = New-Object System.Drawing.Pen($Theme.Border, 1)
                 $g.DrawLine($pen, [float]($x + 0.5), [float]7, [float]($x + 0.5), [float]($h - 7)); $pen.Dispose()
             }
-            $capW = [System.Windows.Forms.TextRenderer]::MeasureText($g, $part[1], $FontLabel, (New-Object System.Drawing.Size(0, 0)), $flags).Width
+            # Measure without EndEllipsis (with it and no width limit the caption is shortened to "A...")
+            $measureFlags = [System.Windows.Forms.TextFormatFlags]'SingleLine, NoPadding'
+            $capW = [System.Windows.Forms.TextRenderer]::MeasureText($g, $part[1], $FontLabel, (New-Object System.Drawing.Size(0, 0)), $measureFlags).Width
             [System.Windows.Forms.TextRenderer]::DrawText($g, $part[1], $FontLabel,
                 (New-Object System.Drawing.Rectangle(($x + 14), 0, ($capW + 2), $h)), $Theme.Muted, $flags)
             $valX = $x + 14 + $capW + 8
