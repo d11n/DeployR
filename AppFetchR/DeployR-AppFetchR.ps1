@@ -3243,9 +3243,9 @@ $form.Controls.Add($cleanPanel)
 # Summary: one bordered box, four cells with thin dividers; "could be freed" gets a faint amber tint
 $script:CleanStats = @{}
 $summaryBox = New-Object System.Windows.Forms.Panel
-$summaryBox.Location = New-Object System.Drawing.Point(28, 0)
+$summaryBox.Location = New-Object System.Drawing.Point(28, 490)      # sits just above the Refresh / Delete row
 $summaryBox.Size = New-Object System.Drawing.Size(1044, 34)
-$summaryBox.Anchor = $anchorTLR
+$summaryBox.Anchor = $anchorBLR
 $summaryBox.BackColor = $Theme.Bg
 $summaryBox.Add_Paint({
     param($s, $e)
@@ -3310,7 +3310,7 @@ $filterDefs = [ordered]@{
 $filterButtons = @()
 $fx = 28
 foreach ($key in $filterDefs.Keys) {
-    $fb = New-ThemedButton -Text $filterDefs[$key] -X $fx -Y 44 -W 120
+    $fb = New-ThemedButton -Text $filterDefs[$key] -X $fx -Y 0 -W 120
     $fb.Tag.FilterKey = $key
     $fb.Tag.Selected = ($key -eq $script:CleanFilter)
     $fb.Add_Click({
@@ -3324,14 +3324,14 @@ foreach ($key in $filterDefs.Keys) {
 }
 
 # Keep newest N versions (row 2, right end): small label + 1 / 2 / 3
-$labelKeep = New-ThemedLabel -Text 'KEEP NEWEST' -X 800 -Y 44 -W 136 -H 34
+$labelKeep = New-ThemedLabel -Text 'KEEP NEWEST' -X 800 -Y 0 -W 136 -H 34
 $labelKeep.TextAlign = 'MiddleRight'
 $labelKeep.Anchor = $anchorTR
 $cleanPanel.Controls.Add($labelKeep)
 $keepButtons = @()
 $keepX = 944
 foreach ($n in 1, 2, 3) {
-    $kb = New-ThemedButton -Text "$n" -X $keepX -Y 44 -W 40
+    $kb = New-ThemedButton -Text "$n" -X $keepX -Y 0 -W 40
     $kb.Anchor = $anchorTR
     $kb.Tag.Selected = ($n -eq $script:KeepVersions)
     $kb.Add_Click({
@@ -3363,7 +3363,7 @@ foreach ($c in @(@('Name', 36), @('Ver', 7), @('Status', 13), @('Purpose', 14), 
 $gridClean.Columns['Key'].Visible = $false
 $gridClean.Columns['Size'].DefaultCellStyle.Alignment = 'MiddleRight'
 $gridClean.Columns['Size'].HeaderCell.Style.Alignment = 'MiddleRight'
-$cleanPanel.Controls.Add((New-RoundedContainer -Child $gridClean -X 28 -Y 88 -W 700 -H 436 -Anchor $anchorAll))
+$cleanPanel.Controls.Add((New-RoundedContainer -Child $gridClean -X 28 -Y 44 -W 700 -H 438 -Anchor $anchorAll))
 Add-SlimScrollBar $gridClean
 Add-EmptyHint $gridClean 'Enter the DeployR passcode and click Connect to analyse the content'
 
@@ -3383,7 +3383,7 @@ $gridCleanDetails.AlternatingRowsDefaultCellStyle.BackColor = $Theme.Panel
 $cleanDetailsCol = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
 $cleanDetailsCol.Name = 'Line'
 [void]$gridCleanDetails.Columns.Add($cleanDetailsCol)
-$cleanDetailsBox = New-RoundedContainer -Child $gridCleanDetails -X 736 -Y 88 -W 336 -H 436 -Anchor $anchorTRB
+$cleanDetailsBox = New-RoundedContainer -Child $gridCleanDetails -X 736 -Y 44 -W 336 -H 438 -Anchor $anchorTRB
 $cleanDetailsBox.Padding = New-Object System.Windows.Forms.Padding(10, 10, 8, 10)
 $cleanPanel.Controls.Add($cleanDetailsBox)
 Add-SlimScrollBar $gridCleanDetails
