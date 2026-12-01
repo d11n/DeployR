@@ -3251,27 +3251,31 @@ $summaryLine.Add_Paint({
     param($s, $e)
     $g = $e.Graphics
     $g.Clear($Theme.Bg)
+    # Each piece is drawn in its own full-height box, vertically centred in the line
     $flags = [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, NoPadding'
+    $h = $s.Height
+    $draw = {
+        param([string]$Text, $Font, $Color, [int]$X)
+        $w = [System.Windows.Forms.TextRenderer]::MeasureText($g, $Text, $Font, (New-Object System.Drawing.Size(0, 0)), $flags).Width
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $Text, $Font, (New-Object System.Drawing.Rectangle($X, 0, ($w + 2), $h)), $Color, $flags)
+        return $w
+    }
     $x = 0
     $first = $true
     foreach ($part in @(@('Total', 'ALL CONTENT'), @('Yours', 'YOUR CONTENT'), @('Protected', 'DEPLOYR (PROTECTED)'), @('Findings', 'COULD BE FREED'))) {
         $stat = $script:CleanStats[$part[0]]
         if (-not $stat) { continue }
         if (-not $first) {
-            $sep = [string][char]0x00B7
-            [System.Windows.Forms.TextRenderer]::DrawText($g, $sep, $FontNormal, (New-Object System.Drawing.Point(($x + 12), 3)), $Theme.Border, $flags)
-            $x += 34
+            [void](& $draw ([string][char]0x00B7) $FontNormal $Theme.Muted ($x + 14))
+            $x += 36
         }
         $first = $false
-        $cap = $part[1]
-        [System.Windows.Forms.TextRenderer]::DrawText($g, $cap, $FontLabel, (New-Object System.Drawing.Point($x, 4)), $Theme.Muted, $flags)
-        $x += [System.Windows.Forms.TextRenderer]::MeasureText($g, $cap, $FontLabel, (New-Object System.Drawing.Size(0, 0)), $flags).Width + 8
+        $x += (& $draw $part[1] $FontLabel $Theme.Muted $x) + 8
         $color = if ($stat.Color) { $stat.Color } else { $Theme.Text }
-        [System.Windows.Forms.TextRenderer]::DrawText($g, $stat.Text, $FontButtonPrimary, (New-Object System.Drawing.Point($x, 3)), $color, $flags)
-        $x += [System.Windows.Forms.TextRenderer]::MeasureText($g, $stat.Text, $FontButtonPrimary, (New-Object System.Drawing.Size(0, 0)), $flags).Width
+        $x += (& $draw $stat.Text $FontButtonPrimary $color $x)
     }
     if ($first) {
-        [System.Windows.Forms.TextRenderer]::DrawText($g, 'Connect to see how much space your content uses.', $FontNormal, (New-Object System.Drawing.Point(0, 3)), $Theme.Muted, $flags)
+        [void](& $draw 'Connect to see how much space your content uses.' $FontNormal $Theme.Muted 0)
     }
 })
 $summaryLine.Add_Resize({ $this.Invalidate() })
