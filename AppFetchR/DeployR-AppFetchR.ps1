@@ -1352,20 +1352,20 @@ function New-SetupRow {
     param([string]$Label, [int]$Y, [string]$Placeholder)
     $lbl = New-ThemedLabel -Text $Label -X 28 -Y $Y -W 220
     $form.Controls.Add($lbl)
-    $status = New-ThemedLabel -Text '' -X 250 -Y ($Y + 1) -W 822 -H 18 -Font $FontSmall
+    $status = New-ThemedLabel -Text '' -X 250 -Y ($Y + 2) -W 822 -H 18 -Font $FontSmall
     $status.Anchor = $anchorTLR
     $status.AutoEllipsis = $true
     $form.Controls.Add($status)
-    $box = New-ThemedTextBox -X 28 -Y ($Y + 20) -W 924 -Anchor $anchorTLR
+    $box = New-ThemedTextBox -X 28 -Y ($Y + 26) -W 924 -Anchor $anchorTLR      # 4 px gap below the 22 px label
     $box.PlaceholderText = $Placeholder
-    $browse = New-ThemedButton -Text 'Browse' -X 962 -Y ($Y + 20) -W 110
+    $browse = New-ThemedButton -Text 'Browse' -X 962 -Y ($Y + 26) -W 110
     $browse.Anchor = $anchorTR
     $form.Controls.Add($browse)
     return @{ Label = $lbl; Status = $status; Box = $box; Browse = $browse }
 }
 $rowModule = New-SetupRow -Label 'DEPLOYR.UTILITY MODULE' -Y 100 -Placeholder 'Folder of DeployR.Utility (or its parent, or the .psd1 file)'
-$rowRoot = New-SetupRow -Label 'APPLICATION SOURCE ROOT' -Y 162 -Placeholder 'e.g. D:\DeployR Source Files\Applications or \\server\share\Applications'
-$rowBackup = New-SetupRow -Label 'BACKUP FOLDER (CLEAN UP)' -Y 224 -Placeholder 'e.g. D:\DeployR Backup\AppFetchR or \\server\share\DeployR Backup'
+$rowRoot = New-SetupRow -Label 'APPLICATION SOURCE ROOT' -Y 170 -Placeholder 'e.g. D:\DeployR Source Files\Applications or \\server\share\Applications'
+$rowBackup = New-SetupRow -Label 'BACKUP FOLDER (CLEAN UP)' -Y 240 -Placeholder 'e.g. D:\DeployR Backup\AppFetchR or \\server\share\DeployR Backup'
 $labelModule = $rowModule.Label; $labelModuleStatus = $rowModule.Status; $textModule = $rowModule.Box; $buttonModuleBrowse = $rowModule.Browse
 $labelRoot = $rowRoot.Label; $labelRootStatus = $rowRoot.Status; $textRoot = $rowRoot.Box; $buttonBrowse = $rowRoot.Browse
 $labelBackup = $rowBackup.Label; $labelBackupStatus = $rowBackup.Status; $textBackup = $rowBackup.Box; $buttonBackupBrowse = $rowBackup.Browse
@@ -1724,9 +1724,9 @@ function Set-SetupMode {
     $buttonSetup.Text = if ($Expanded) { 'Done' } else { 'Edit setup' }
     # Expanded: Done sits below the source-root Browse button (10 px gap, no overlap);
     # collapsed: Edit setup sits next to the summary strip
-    $buttonSetup.Top = if (-not $Expanded) { 100 } elseif ($withBackup) { 290 } else { 228 }
+    $buttonSetup.Top = if (-not $Expanded) { 100 } elseif ($withBackup) { 310 } else { 240 }
     # Search row (incl. architecture) and results move down when expanded; results bottom stays fixed
-    $offset = if (-not $Expanded) { 0 } elseif ($withBackup) { 190 } else { 128 }
+    $offset = if (-not $Expanded) { 0 } elseif ($withBackup) { 208 } else { 138 }
     $labelSearch.Top = 146 + $offset
     $labelArch.Top = 146 + $offset
     $textSearch.Tag.Top = 168 + $offset
