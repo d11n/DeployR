@@ -3240,46 +3240,60 @@ $cleanPanel.BackColor = $Theme.Bg
 $cleanPanel.Visible = $false
 $form.Controls.Add($cleanPanel)
 
-# Summary: one slim line instead of tiles - "ALL CONTENT 8.00 GB · 23 items   ·   YOUR CONTENT ..."
+# Summary: one bordered box, four cells with thin dividers; "could be freed" gets a faint amber tint
 $script:CleanStats = @{}
-$summaryLine = New-Object System.Windows.Forms.Panel
-$summaryLine.Location = New-Object System.Drawing.Point(28, 0)
-$summaryLine.Size = New-Object System.Drawing.Size(1044, 26)
-$summaryLine.Anchor = $anchorTLR
-$summaryLine.BackColor = $Theme.Bg
-$summaryLine.Add_Paint({
+$summaryBox = New-Object System.Windows.Forms.Panel
+$summaryBox.Location = New-Object System.Drawing.Point(28, 0)
+$summaryBox.Size = New-Object System.Drawing.Size(1044, 34)
+$summaryBox.Anchor = $anchorTLR
+$summaryBox.BackColor = $Theme.Bg
+$summaryBox.Add_Paint({
     param($s, $e)
     $g = $e.Graphics
-    $g.Clear($Theme.Bg)
-    # Each piece is drawn in its own full-height box, vertically centred in the line
-    $flags = [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, NoPadding'
+    Invoke-RoundedFill -G $g -Control $s -Fill $Theme.Panel -Border $null -Radius 8
     $h = $s.Height
-    $draw = {
-        param([string]$Text, $Font, $Color, [int]$X)
-        $w = [System.Windows.Forms.TextRenderer]::MeasureText($g, $Text, $Font, (New-Object System.Drawing.Size(0, 0)), $flags).Width
-        [System.Windows.Forms.TextRenderer]::DrawText($g, $Text, $Font, (New-Object System.Drawing.Rectangle($X, 0, ($w + 2), $h)), $Color, $flags)
-        return $w
+    $flags = [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, NoPadding, EndEllipsis'
+    $parts = @(@('Total', 'ALL CONTENT', 0.25), @('Yours', 'YOUR CONTENT', 0.21), @('Protected', 'DEPLOYR (PROTECTED)', 0.24), @('Findings', 'COULD BE FREED', 0.30))
+    if (-not $script:CleanStats.Count) {
+        [System.Windows.Forms.TextRenderer]::DrawText($g, 'Connect to see how much space your content uses.', $FontNormal,
+            (New-Object System.Drawing.Rectangle(14, 0, ($s.Width - 28), $h)), $Theme.Muted, $flags)
     }
-    $x = 0
-    $first = $true
-    foreach ($part in @(@('Total', 'ALL CONTENT'), @('Yours', 'YOUR CONTENT'), @('Protected', 'DEPLOYR (PROTECTED)'), @('Findings', 'COULD BE FREED'))) {
-        $stat = $script:CleanStats[$part[0]]
-        if (-not $stat) { continue }
-        if (-not $first) {
-            [void](& $draw ([string][char]0x00B7) $FontNormal $Theme.Muted ($x + 14))
-            $x += 36
+    else {
+        $x = 0
+        for ($i = 0; $i -lt $parts.Count; $i++) {
+            $part = $parts[$i]
+            $w = if ($i -eq $parts.Count - 1) { $s.Width - $x } else { [int]($s.Width * $part[2]) }
+            $stat = $script:CleanStats[$part[0]]
+            $color = if ($stat -and $stat.Color) { $stat.Color } else { $Theme.Text }
+            if ($part[0] -eq 'Findings' -and $stat -and $stat.Color -eq $Theme.Warn) {
+                # faint amber tint, clipped to the rounded box so the right corners stay round
+                $clip = New-RoundedPath -Rect (New-Object System.Drawing.RectangleF(0.5, 0.5, ($s.Width - 1.5), ($h - 1.5))) -Radius 8
+                $g.SetClip($clip)
+                $tint = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(28, $Theme.Warn))
+                $g.FillRectangle($tint, $x, 0, $w, $h)
+                $tint.Dispose(); $g.ResetClip(); $clip.Dispose()
+            }
+            if ($i -gt 0) {
+                $pen = New-Object System.Drawing.Pen($Theme.Border, 1)
+                $g.DrawLine($pen, [float]($x + 0.5), [float]7, [float]($x + 0.5), [float]($h - 7)); $pen.Dispose()
+            }
+            $capW = [System.Windows.Forms.TextRenderer]::MeasureText($g, $part[1], $FontLabel, (New-Object System.Drawing.Size(0, 0)), $flags).Width
+            [System.Windows.Forms.TextRenderer]::DrawText($g, $part[1], $FontLabel,
+                (New-Object System.Drawing.Rectangle(($x + 14), 0, $capW + 2, $h)), $Theme.Muted, $flags)
+            $valX = $x + 14 + $capW + 8
+            $text = if ($stat) { $stat.Text } else { '-' }
+            [System.Windows.Forms.TextRenderer]::DrawText($g, $text, $FontButtonPrimary,
+                (New-Object System.Drawing.Rectangle($valX, 0, [Math]::Max(0, $x + $w - $valX - 10), $h)), $color, $flags)
+            $x += $w
         }
-        $first = $false
-        $x += (& $draw $part[1] $FontLabel $Theme.Muted $x) + 8
-        $color = if ($stat.Color) { $stat.Color } else { $Theme.Text }
-        $x += (& $draw $stat.Text $FontButtonPrimary $color $x)
     }
-    if ($first) {
-        [void](& $draw 'Connect to see how much space your content uses.' $FontNormal $Theme.Muted 0)
-    }
+    # border last, so the tint never covers it
+    $g.SmoothingMode = 'AntiAlias'
+    $outline = New-RoundedPath -Rect (New-Object System.Drawing.RectangleF(0.5, 0.5, ($s.Width - 1.5), ($h - 1.5))) -Radius 8
+    $pen = New-Object System.Drawing.Pen($Theme.Border, 1); $g.DrawPath($pen, $outline); $pen.Dispose(); $outline.Dispose()
 })
-$summaryLine.Add_Resize({ $this.Invalidate() })
-$cleanPanel.Controls.Add($summaryLine)
+$summaryBox.Add_Resize({ $this.Invalidate() })
+$cleanPanel.Controls.Add($summaryBox)
 
 # Filters (row 2, left)
 $script:CleanFilter = 'Findings'
@@ -3294,7 +3308,7 @@ $filterDefs = [ordered]@{
 $filterButtons = @()
 $fx = 28
 foreach ($key in $filterDefs.Keys) {
-    $fb = New-ThemedButton -Text $filterDefs[$key] -X $fx -Y 36 -W 120
+    $fb = New-ThemedButton -Text $filterDefs[$key] -X $fx -Y 44 -W 120
     $fb.Tag.FilterKey = $key
     $fb.Tag.Selected = ($key -eq $script:CleanFilter)
     $fb.Add_Click({
@@ -3308,14 +3322,14 @@ foreach ($key in $filterDefs.Keys) {
 }
 
 # Keep newest N versions (row 2, right end): small label + 1 / 2 / 3
-$labelKeep = New-ThemedLabel -Text 'KEEP NEWEST' -X 800 -Y 36 -W 136 -H 34
+$labelKeep = New-ThemedLabel -Text 'KEEP NEWEST' -X 800 -Y 44 -W 136 -H 34
 $labelKeep.TextAlign = 'MiddleRight'
 $labelKeep.Anchor = $anchorTR
 $cleanPanel.Controls.Add($labelKeep)
 $keepButtons = @()
 $keepX = 944
 foreach ($n in 1, 2, 3) {
-    $kb = New-ThemedButton -Text "$n" -X $keepX -Y 36 -W 40
+    $kb = New-ThemedButton -Text "$n" -X $keepX -Y 44 -W 40
     $kb.Anchor = $anchorTR
     $kb.Tag.Selected = ($n -eq $script:KeepVersions)
     $kb.Add_Click({
@@ -3347,7 +3361,7 @@ foreach ($c in @(@('Name', 36), @('Ver', 7), @('Status', 13), @('Purpose', 14), 
 $gridClean.Columns['Key'].Visible = $false
 $gridClean.Columns['Size'].DefaultCellStyle.Alignment = 'MiddleRight'
 $gridClean.Columns['Size'].HeaderCell.Style.Alignment = 'MiddleRight'
-$cleanPanel.Controls.Add((New-RoundedContainer -Child $gridClean -X 28 -Y 82 -W 700 -H 442 -Anchor $anchorAll))
+$cleanPanel.Controls.Add((New-RoundedContainer -Child $gridClean -X 28 -Y 88 -W 700 -H 436 -Anchor $anchorAll))
 Add-SlimScrollBar $gridClean
 Add-EmptyHint $gridClean 'Enter the DeployR passcode and click Connect to analyse the content'
 
@@ -3367,7 +3381,7 @@ $gridCleanDetails.AlternatingRowsDefaultCellStyle.BackColor = $Theme.Panel
 $cleanDetailsCol = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
 $cleanDetailsCol.Name = 'Line'
 [void]$gridCleanDetails.Columns.Add($cleanDetailsCol)
-$cleanDetailsBox = New-RoundedContainer -Child $gridCleanDetails -X 736 -Y 82 -W 336 -H 442 -Anchor $anchorTRB
+$cleanDetailsBox = New-RoundedContainer -Child $gridCleanDetails -X 736 -Y 88 -W 336 -H 436 -Anchor $anchorTRB
 $cleanDetailsBox.Padding = New-Object System.Windows.Forms.Padding(10, 10, 8, 10)
 $cleanPanel.Controls.Add($cleanDetailsBox)
 Add-SlimScrollBar $gridCleanDetails
@@ -3589,11 +3603,11 @@ function Update-CleanSummary {
             Total     = @{ Text = "$(Format-Size $all) ($($script:CleanAnalysis.ItemCount) items)" }
             Yours     = @{ Text = Format-Size ($all - $prot) }
             Protected = @{ Text = Format-Size $prot; Color = $Theme.Muted }
-            Findings  = @{ Text = $(if ($find.Count) { "$(Format-Size $findSize) ($($find.Count) version(s))" } else { 'nothing' })
+            Findings  = @{ Text = $(if ($find.Count) { "$(Format-Size $findSize) ($($find.Count) version$(if ($find.Count -ne 1) { 's' }))" } else { 'nothing' })
                            Color = $(if ($find.Count) { $Theme.Warn } else { $Theme.Ok }) }
         }
     }
-    $summaryLine.Invalidate()
+    $summaryBox.Invalidate()
     # Filter buttons show their counts
     foreach ($b in $filterButtons) {
         $key = $b.Tag.FilterKey
