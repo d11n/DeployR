@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    DeployR AppFetchR - search the winget catalog and add applications to DeployR in a few clicks.
+    DeployR AppFetchR - add winget applications to DeployR in a few clicks, and clean up
+    DeployR content that is no longer used.
 
 .DESCRIPTION
     DeployR AppFetchR is a PowerShell 7 GUI (Windows Forms, dark theme) that turns winget
@@ -30,6 +31,24 @@
     defines a Silent switch. Everything else (zip, portable, msix/appx, exe without a Silent
     switch) is marked "Manual" and skipped - the downloaded files stay in the version folder.
 
+    Clean up tab (2.0)
+      - Lists every content item version with its size, status and where it is used: task
+        sequence versions (any status), boot images (certificate, drivers, StifleR client,
+        WinRE, extra files) and step definitions.
+      - Findings: Unused (not referenced anywhere), Old version (not referenced and older than
+        the newest 1/2/3 versions), Duplicate (unused, same name + number/"copy" or same hash).
+        DeployR's own content (readOnly / system IDs) is Protected; In use and Kept rows can't
+        be ticked. Analysis stops (nothing deletable) if any source can't be read completely.
+      - Deleting: tick rows one by one, then "Delete N selected" re-checks every tick against
+        DeployR, asks for confirmation, exports each item to the backup folder (optional
+        "Skip backup") and removes the whole item or only the ticked versions.
+      - Source folders (optional tick, off by default): a folder inside the application source
+        root is cleaned up only if it holds exactly the files DeployR has for that version
+        (paths and sizes) and only one folder matches. It is moved into the backup run folder,
+        or deleted permanently when the backup is skipped.
+      - "Unused" means not referenced in DeployR's configuration. Content chosen at runtime
+        (e.g. apps added to a list variable by a script) can't be seen.
+
 .EXAMPLE
     PS> Unblock-File .\DeployR-AppFetchR.ps1
     PS> pwsh -ExecutionPolicy Bypass -File .\DeployR-AppFetchR.ps1
@@ -38,8 +57,8 @@
 
 .NOTES
     Name        : DeployR-AppFetchR.ps1
-    Version     : 1.5.0
-    Date        : 2026-11-30
+    Version     : 2.0.0
+    Date        : 2026-12-01
     Author      : d11n
     Co-author   : Claude (Anthropic) - AI pair programming assistant
     License     : GNU General Public License v3.0 (GPL-3.0) - see LICENSE in the repository
@@ -56,13 +75,16 @@
 
     Settings
       %APPDATA%\DeployR-AppFetchR\settings.json stores the DeployR.Utility path, the
-      application source root and the selected architecture. Only validated values are
+      application source root, the selected architecture, the backup folder and the number
+      of versions to keep. Only validated values are
       written. The DeployR passcode is never stored.
 
     Safety and behaviour
-      - Never overwrites or deletes DeployR content. If an item with the same name exists,
-        you are asked to Skip or upload it again as an additional content version.
-      - Never deletes files. Old version folders under the source root must be cleaned up manually.
+      - Import never overwrites or deletes DeployR content. If an item with the same name
+        exists, you are asked to Skip or upload it again as an additional content version.
+      - Only the Clean up tab deletes, and only rows you tick, after a re-check and a
+        confirmation. Deleted content can't be undone in DeployR; restore an export with
+        Import-DeployRContentItem. With "Skip backup" nothing is kept.
       - Imported items are created with status Active on the DeployR server you connect to.
         Test with a non-critical app (or a test server) first.
       - Updating winget via Repair-WinGetPackageManager changes winget machine-wide.
@@ -92,11 +114,12 @@
 
 #Requires -Version 7.0
 
-$AppVersion = '1.5.0'
+$AppVersion = '2.0.0'
 $AppTitle = 'DeployR AppFetchR'
-$AppSubtitle = "WinGet application importer for DeployR  -  v$AppVersion"
+$AppSubtitle = "Import and clean up DeployR content  -  v$AppVersion"
 $DefaultDeployRModulePath = 'C:\Program Files\2Pint Software\DeployR\Client\PSModules\DeployR.Utility'
 $DefaultSourceRoot = if (Test-Path 'D:\') { 'D:\DeployR Source Files\Applications' } else { 'C:\DeployR Source Files\Applications' }
+$DefaultBackupFolder = if (Test-Path 'D:\') { 'D:\DeployR Backup\AppFetchR' } else { 'C:\DeployR Backup\AppFetchR' }
 $SettingsPath = Join-Path $env:APPDATA 'DeployR-AppFetchR\settings.json'
 
 $ErrorActionPreference = 'Stop'
@@ -123,6 +146,7 @@ $Theme = @{
     Ok         = ConvertTo-Color '#5FA877'
     Warn       = ConvertTo-Color '#C9A24E'
     Err        = ConvertTo-Color '#C96A6A'
+    ErrHov     = ConvertTo-Color '#D67B7B'
 }
 $FontNormal = New-Object System.Drawing.Font('Segoe UI', 10)
 $FontSmall = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -183,7 +207,7 @@ function Invoke-RoundedFill {
 
 function New-ThemedButton {
     <# Owner-drawn rounded button. -Primary = accent; Tag.Selected = accent too (segmented use). #>
-    param([string]$Text, [int]$X, [int]$Y, [int]$W, [int]$H = 34, [switch]$Primary)
+    param([string]$Text, [int]$X, [int]$Y, [int]$W, [int]$H = 34, [switch]$Primary, [switch]$Danger)
     $b = New-Object System.Windows.Forms.Button
     $b.Text = $Text
     $b.Location = New-Object System.Drawing.Point($X, $Y)
@@ -195,7 +219,8 @@ function New-ThemedButton {
     $b.BackColor = $Theme.Bg
     $b.Cursor = [System.Windows.Forms.Cursors]::Hand
     if ($Primary) { $b.Font = $FontButtonPrimary }
-    $b.Tag = @{ Primary = [bool]$Primary; Selected = $false; Hover = $false; Down = $false }
+    if ($Danger) { $b.Font = $FontButtonPrimary }
+    $b.Tag = @{ Primary = [bool]$Primary; Danger = [bool]$Danger; Selected = $false; Hover = $false; Down = $false }
 
     $b.Add_MouseEnter({ $this.Tag.Hover = $true; $this.Invalidate() })
     $b.Add_MouseLeave({ $this.Tag.Hover = $false; $this.Tag.Down = $false; $this.Invalidate() })
@@ -208,6 +233,10 @@ function New-ThemedButton {
         $accent = $t.Primary -or $t.Selected
         if (-not $s.Enabled) {
             $fill = $Theme.Header; $border = $Theme.Header; $fore = $Theme.Muted
+        }
+        elseif ($t.Danger) {
+            $fill = if ($t.Hover -and -not $t.Down) { $Theme.ErrHov } else { $Theme.Err }
+            $border = $fill; $fore = [System.Drawing.Color]::White
         }
         elseif ($accent) {
             $fill = if ($t.Down) { $Theme.Accent } elseif ($t.Hover) { $Theme.AccentHov } else { $Theme.Accent }
@@ -333,8 +362,13 @@ function Show-AppFetchRDialog {
         [ValidateSet('OK', 'YesNo')][string]$Buttons = 'OK',
         [ValidateSet('Info', 'Question', 'Warning', 'Error')][string]$Kind = 'Info',
         [string]$YesText = 'Yes',
-        [string]$NoText = 'No'
+        [string]$NoText = 'No',
+        # Optional tick boxes above the buttons: @(@{ Text = '...'; CheckedYesText = '...' }, ...)
+        # A box with CheckedYesText turns the Yes button red with that text while ticked.
+        # Results: $script:DialogChecks[i] = $true/$false
+        [object[]]$Checks = @()
     )
+    $script:DialogChecks = @($Checks | ForEach-Object { $false })
     $stripe = switch ($Kind) { 'Error' { $Theme.Err } 'Warning' { $Theme.Warn } default { $Theme.Accent } }
 
     $dlg = New-Object System.Windows.Forms.Form
@@ -358,6 +392,69 @@ function Show-AppFetchRDialog {
     $bar.Size = New-Object System.Drawing.Size(4, ($msgHeight + 34))
 
     $btnY = 52 + $msgHeight + 28
+    $checkPanels = @()
+    for ($ci = 0; $ci -lt $Checks.Count; $ci++) {
+        # Tick box drawn like the grid checkboxes; a "danger" box (CheckedYesText) is red when ticked
+        $c = $Checks[$ci]
+        $check = New-Object System.Windows.Forms.Panel
+        $check.Location = New-Object System.Drawing.Point(42, ($btnY - 8))
+        $check.Size = New-Object System.Drawing.Size(470, 24)
+        $check.BackColor = $Theme.Bg
+        $check.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $check.Tag = @{ Index = $ci; Checked = $false; Hover = $false; Text = [string]$c.Text; Yes = $null; YesText = $YesText
+                        CheckedYesText = [string]$c.CheckedYesText; Danger = [bool]$c.CheckedYesText; All = $null }
+        $check.Add_Paint({
+            param($s, $e)
+            $g = $e.Graphics
+            $g.Clear($Theme.Bg)
+            $g.SmoothingMode = 'AntiAlias'
+            $x = 0; $y = 3; $size = 18
+            $on = if ($s.Tag.Danger) { $Theme.Err } else { $Theme.Accent }
+            $onHov = if ($s.Tag.Danger) { $Theme.ErrHov } else { $Theme.AccentHov }
+            $path = New-RoundedPath -Rect (New-Object System.Drawing.RectangleF($x, $y, $size, $size)) -Radius 5
+            if ($s.Tag.Checked) {
+                $brush = New-Object System.Drawing.SolidBrush($(if ($s.Tag.Hover) { $onHov } else { $on }))
+                $g.FillPath($brush, $path); $brush.Dispose()
+                $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 2)
+                $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
+                $points = [System.Drawing.PointF[]]@(
+                    (New-Object System.Drawing.PointF(($x + 4.5), ($y + 9.5))),
+                    (New-Object System.Drawing.PointF(($x + 7.8), ($y + 12.8))),
+                    (New-Object System.Drawing.PointF(($x + 13.5), ($y + 5.8))))
+                $g.DrawLines($pen, $points); $pen.Dispose()
+            }
+            else {
+                $brush = New-Object System.Drawing.SolidBrush($Theme.Panel)
+                $g.FillPath($brush, $path); $brush.Dispose()
+                $pen = New-Object System.Drawing.Pen($(if ($s.Tag.Hover) { $Theme.Muted } else { $Theme.Border }), 1.5)
+                $g.DrawPath($pen, $path); $pen.Dispose()
+            }
+            $path.Dispose()
+            $color = if ($s.Tag.Checked -and $s.Tag.Danger) { $Theme.Err } else { $Theme.Text }
+            [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Text, $FontNormal,
+                (New-Object System.Drawing.Rectangle(28, 0, ($s.Width - 28), $s.Height)), $color,
+                [System.Windows.Forms.TextFormatFlags]'VerticalCenter, SingleLine, EndEllipsis')
+        })
+        $check.Add_MouseEnter({ $this.Tag.Hover = $true; $this.Invalidate() })
+        $check.Add_MouseLeave({ $this.Tag.Hover = $false; $this.Invalidate() })
+        $check.Add_Click({
+            $t = $this.Tag
+            $t.Checked = -not $t.Checked
+            $script:DialogChecks[$t.Index] = $t.Checked
+            if ($t.Yes) {
+                # Yes button: red with the danger text while any danger box is ticked
+                $danger = @($t.All | Where-Object { $_.Tag.Danger -and $_.Tag.Checked }) | Select-Object -First 1
+                $t.Yes.Tag.Danger = [bool]$danger
+                $t.Yes.Text = if ($danger) { $danger.Tag.CheckedYesText } else { $t.YesText }
+                $t.Yes.Invalidate()
+            }
+            $this.Invalidate()
+        })
+        $dlg.Controls.Add($check)
+        $checkPanels += $check
+        $btnY += 30
+    }
+    foreach ($cp in $checkPanels) { $cp.Tag.All = $checkPanels }
     $dlg.ClientSize = New-Object System.Drawing.Size(540, ($btnY + 56))
     $dlg.Controls.AddRange(@($bar, $lblTitle, $lblMsg))
 
@@ -366,6 +463,7 @@ function Show-AppFetchRDialog {
         $no.DialogResult = 'No'
         $yes = New-ThemedButton -Text $YesText -X 348 -Y $btnY -W 170 -H 34 -Primary
         $yes.DialogResult = 'Yes'
+        foreach ($cp in $checkPanels) { $cp.Tag.Yes = $yes }
         $dlg.Controls.AddRange(@($no, $yes))
         $dlg.AcceptButton = $yes; $dlg.CancelButton = $no
     }
@@ -610,7 +708,7 @@ else {
 }
 
 # ---------------------------------------------------------------------------
-# Helpers
+# Clean up: helpers
 # ---------------------------------------------------------------------------
 function Get-ManifestValue {
     # Installer-level value wins over root-level value (winget manifest inheritance)
@@ -989,7 +1087,7 @@ function Add-SlimScrollBar {
 # ---------------------------------------------------------------------------
 # Settings (only validated values are saved)
 # ---------------------------------------------------------------------------
-$settings = @{ SourceRoot = ''; DeployRModulePath = ''; Architecture = 'x64' }
+$settings = @{ SourceRoot = ''; DeployRModulePath = ''; Architecture = 'x64'; BackupFolder = ''; KeepVersions = '2' }
 if (Test-Path -LiteralPath $SettingsPath) {
     try {
         $saved = Get-Content -LiteralPath $SettingsPath -Raw | ConvertFrom-Json -AsHashtable
@@ -1007,6 +1105,8 @@ function Save-Settings {
             SourceRoot        = if ($script:ValidRoot) { $script:ValidRoot } else { $settings.SourceRoot }
             DeployRModulePath = if ($script:ValidModulePath) { $script:ValidModulePath } else { $settings.DeployRModulePath }
             Architecture      = $script:Arch
+            BackupFolder      = if ($script:ValidBackup) { $script:ValidBackup } else { $settings.BackupFolder }
+            KeepVersions      = if ($script:KeepVersions) { [string]$script:KeepVersions } else { $settings.KeepVersions }
         }
         $data | ConvertTo-Json | Set-Content -LiteralPath $SettingsPath -Encoding UTF8
     }
@@ -1031,6 +1131,9 @@ $anchorTLR = [System.Windows.Forms.AnchorStyles]'Top, Left, Right'
 $anchorTR = [System.Windows.Forms.AnchorStyles]'Top, Right'
 $anchorTL = [System.Windows.Forms.AnchorStyles]'Top, Left'
 $anchorAll = [System.Windows.Forms.AnchorStyles]'Top, Bottom, Left, Right'
+$anchorTRB = [System.Windows.Forms.AnchorStyles]'Top, Bottom, Right'
+$anchorBLR = [System.Windows.Forms.AnchorStyles]'Bottom, Left, Right'
+$anchorBR = [System.Windows.Forms.AnchorStyles]'Bottom, Right'
 $Dot = [string][char]0x25CF     # status dot
 
 function Set-FieldState {
@@ -1089,8 +1192,8 @@ $accentBar.BackColor = $Theme.Accent
 $accentBar.Location = New-Object System.Drawing.Point(28, 22)
 $accentBar.Size = New-Object System.Drawing.Size(4, 52)
 $form.Controls.Add($accentBar)
-$form.Controls.Add((New-ThemedLabel -Text $AppTitle -X 42 -Y 16 -W 600 -H 36 -Font $FontTitle -Color $Theme.Text))
-$form.Controls.Add((New-ThemedLabel -Text $AppSubtitle -X 44 -Y 52 -W 600 -H 22 -Font $FontNormal -Color $Theme.Muted))
+$form.Controls.Add((New-ThemedLabel -Text $AppTitle -X 42 -Y 16 -W 404 -H 36 -Font $FontTitle -Color $Theme.Text))
+$form.Controls.Add((New-ThemedLabel -Text $AppSubtitle -X 44 -Y 52 -W 404 -H 22 -Font $FontNormal -Color $Theme.Muted))
 
 # --- Header right: passcode (+ show/hide, Connect) ---
 $labelPass = New-ThemedLabel -Text 'DEPLOYR PASSCODE' -X 702 -Y 14 -W 250
@@ -1343,7 +1446,8 @@ foreach ($c in @(@('Name', 18), @('Id', 16), @('Version', 9), @('Target', 27), @
     [void]$gridQueue.Columns.Add($col)
 }
 $gridQueue.Columns['Target'].HeaderText = 'TARGET FOLDER'
-$form.Controls.Add((New-RoundedContainer -Child $gridQueue -X 28 -Y 508 -W 1044 -H 160 -Anchor $anchorTLR))
+$queueBox = New-RoundedContainer -Child $gridQueue -X 28 -Y 508 -W 1044 -H 160 -Anchor $anchorTLR
+$form.Controls.Add($queueBox)
 Add-SlimScrollBar $gridQueue
 Add-EmptyHint $gridQueue 'Tick apps in the results above to add them here'
 
@@ -1605,6 +1709,9 @@ function Set-SetupMode {
         $box.Top = 212 + $offset
         $box.Height = 260 - $offset
     }
+    # Clean up tab: same top as the search row; its bottom (action bar) stays where it is
+    $cleanPanel.Top = 146 + $offset
+    $cleanPanel.Height = 568 - $offset
     $buttonSetup.Invalidate()
 }
 
@@ -1621,6 +1728,7 @@ function Set-Disconnected {
     $labelConn.Text = "$Dot  $Message"
     $labelConn.ForeColor = $Color
     Update-InDeployRColumn
+    Update-CleanButtons
 }
 
 function Connect-AppFetchR {
@@ -2444,8 +2552,13 @@ function Show-LanguagePicker {
 $buttonLang.Add_Click({ Show-LanguagePicker })
 
 # Connect / passcode
-$buttonConnect.Add_Click({ [void](Connect-AppFetchR) })
-$textPass.Add_KeyDown({ if ($_.KeyCode -eq 'Enter') { $_.SuppressKeyPress = $true; [void](Connect-AppFetchR) } })
+$buttonConnect.Add_Click({ if (-not $script:Busy -and (Connect-AppFetchR) -and $script:Tab -eq 'Clean up') { Invoke-CleanAnalysis } })
+$textPass.Add_KeyDown({
+    if ($_.KeyCode -eq 'Enter') {
+        $_.SuppressKeyPress = $true
+        if (-not $script:Busy -and (Connect-AppFetchR) -and $script:Tab -eq 'Clean up') { Invoke-CleanAnalysis }
+    }
+})
 $textPass.Add_TextChanged({
     if ($script:Connected -and $textPass.Text -ne $script:ConnectedPass) { Set-Disconnected 'Passcode changed - click Connect' $Theme.Warn }
 })
@@ -2460,7 +2573,7 @@ $buttonSetup.Add_Click({
 
 # Ctrl+F jumps to the search box
 $form.Add_KeyDown({
-    if ($_.Control -and $_.KeyCode -eq 'F') { $_.SuppressKeyPress = $true; $textSearch.Focus(); $textSearch.SelectAll() }
+    if ($_.Control -and $_.KeyCode -eq 'F' -and $script:Tab -eq 'Import') { $_.SuppressKeyPress = $true; $textSearch.Focus(); $textSearch.SelectAll() }
 })
 
 $form.Add_FormClosing({
@@ -2671,6 +2784,1163 @@ $buttonRun.Add_Click({
     }
 })
 
+# ===========================================================================
+# Clean up: helpers
+# ===========================================================================
+function Format-Size {
+    param([double]$Bytes)
+    if ($Bytes -ge 1GB) { return '{0:N2} GB' -f ($Bytes / 1GB) }
+    if ($Bytes -ge 1MB) { return '{0:N1} MB' -f ($Bytes / 1MB) }
+    if ($Bytes -ge 1KB) { return '{0:N0} KB' -f ($Bytes / 1KB) }
+    return '{0:N0} B' -f $Bytes
+}
+
+function Format-UnixDate {
+    param($Seconds)
+    try { if ([long]$Seconds -gt 0) { return [DateTimeOffset]::FromUnixTimeSeconds([long]$Seconds).LocalDateTime.ToString('yyyy-MM-dd HH:mm') } } catch {}
+    return '-'
+}
+
+function Get-SafeName {
+    param([string]$Name)
+    $invalid = [regex]::Escape(-join [System.IO.Path]::GetInvalidFileNameChars())
+    $n = ($Name -replace "[$invalid]", '_').Trim().TrimEnd('.')
+    if ($n.Length -gt 60) { $n = $n.Substring(0, 60).Trim() }
+    if (-not $n) { $n = 'item' }
+    return $n
+}
+
+function Test-BackupFolder {
+    <# Backup folder for the exports made before each delete. Returns @{ Ok; Path; Exists; Message } #>
+    param([string]$InputPath)
+    $p = Get-CleanPath $InputPath
+    if (-not $p) { return @{ Ok = $false; Message = 'Choose a folder for the exports made before each delete, e.g. D:\DeployR Backup\AppFetchR.' } }
+    if ($p -notmatch '^[A-Za-z]:\\') { return @{ Ok = $false; Message = 'Use a local folder with a drive letter, e.g. D:\DeployR Backup\AppFetchR.' } }
+    if (-not (Test-Path -LiteralPath $p.Substring(0, 3))) { return @{ Ok = $false; Message = "Drive $($p.Substring(0, 2)) not found." } }
+    if ($p -match '(?i)^[A-Z]:\\(Windows|Program Files|Program Files \(x86\)|ProgramData\\2Pint Software)(\\|$)') {
+        return @{ Ok = $false; Message = 'Choose a folder outside Windows, Program Files and the DeployR data folder.' }
+    }
+    if ($p.Length -le 3) { return @{ Ok = $false; Message = 'Use a subfolder, not the root of the drive.' } }
+    $exists = Test-Path -LiteralPath $p -PathType Container
+    if (-not $exists -and (Test-Path -LiteralPath $p)) { return @{ Ok = $false; Message = 'That path is a file, not a folder.' } }
+    $free = $null
+    try { $free = (Get-PSDrive -Name $p.Substring(0, 1) -ErrorAction Stop).Free } catch {}
+    $freeText = if ($free) { "  -  $(Format-Size $free) free on $($p.Substring(0, 2))" } else { '' }
+    $msg = if ($exists) { "Backup folder OK$freeText" } else { "Will be created before the first delete$freeText" }
+    return @{ Ok = $true; Path = $p; Exists = $exists; Message = $msg }
+}
+
+# ===========================================================================
+# Analysis (no UI): where is each content item version used?
+# ===========================================================================
+# References are stored as "<content item id>:<version>" (task sequence steps, boot images).
+# A bare id without ":<version>" counts as "every version is used" (conservative).
+$GuidRefPattern = '(?i)\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?::(\d+))?'
+
+function Test-ProtectedItem {
+    <# DeployR's own content: readOnly, or a DeployR system id (00000000-0000-0000-...). #>
+    param($Item)
+    return ([bool]$Item.readOnly) -or ([string]$Item.id -match '^00000000-0000-0000-')
+}
+
+function Add-Reference {
+    param([hashtable]$Refs, [string]$Text, [string]$Source)
+    foreach ($m in [regex]::Matches($Text, $GuidRefPattern)) {
+        $id = $m.Groups[1].Value.ToLowerInvariant()
+        if (-not $Refs.ContainsKey($id)) {
+            $Refs[$id] = @{ All = $false; Versions = @{}; By = [System.Collections.Generic.List[string]]::new() }
+        }
+        $r = $Refs[$id]
+        $label = $Source
+        if ($m.Groups[2].Success) {
+            $r.Versions[[int]$m.Groups[2].Value] = $true
+            $label = "$Source  ->  v$($m.Groups[2].Value)"
+        }
+        else { $r.All = $true }
+        if (-not $r.By.Contains($label)) { $r.By.Add($label) }
+    }
+}
+
+function ConvertTo-FlatJson {
+    param($Object)
+    return ($Object | ConvertTo-Json -Depth 40 -Compress -WarningAction SilentlyContinue)
+}
+
+function Get-CleanupAnalysis {
+    <#
+      Reads content items, task sequence versions (any status), boot images and step definitions
+      and classifies every content item version. Throws if any source can't be read, so nothing
+      is ever classified as "Unused" from incomplete data.
+    #>
+    param([int]$KeepVersions = 2)
+
+    $need = 'Get-DeployRTaskSequence', 'Get-DeployRTaskSequenceVersion', 'Get-DeployRMetadata',
+        'Export-DeployRContentItem', 'Remove-DeployRMetadata', 'Get-DeployRContentItemVersionContentInfo'
+    $missing = @($need | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) })
+    if ($missing.Count) { throw "This DeployR.Utility module has no $($missing -join ', '). Clean up needs a newer DeployR.Utility." }
+
+    $items = @(Get-DeployRContentItem)
+    $refs = @{}
+
+    # Task sequences: every version, whatever its status
+    $taskSequences = @(Get-DeployRTaskSequence)
+    $tsVersions = @(Get-DeployRTaskSequenceVersion -Status Any)
+    if ($taskSequences.Count -gt 0 -and $tsVersions.Count -eq 0) {
+        throw 'DeployR returned task sequences but no task sequence versions. Stopping so nothing is wrongly marked as unused.'
+    }
+    $tsNames = @{}
+    foreach ($t in $taskSequences) { $tsNames[([string]$t.id).ToLowerInvariant()] = [string]$t.name }
+    # Every task sequence must come back with at least one version (guards against a partial list)
+    $tsWithVersions = @{}
+    foreach ($tv in $tsVersions) { $tsWithVersions[([string]$tv.taskSequenceId).ToLowerInvariant()] = $true }
+    $missing = @($tsNames.Keys | Where-Object { -not $tsWithVersions.ContainsKey($_) })
+    if ($missing.Count) {
+        throw "No versions returned for task sequence(s): $(($missing | ForEach-Object { $tsNames[$_] }) -join ', '). Stopping so nothing is wrongly marked as unused."
+    }
+    foreach ($tv in $tsVersions) {
+        $name = [string]$tv.name
+        if (-not $name) { $name = $tsNames[([string]$tv.taskSequenceId).ToLowerInvariant()] }
+        if (-not $name) { $name = [string]$tv.taskSequenceId }
+        Add-Reference -Refs $refs -Text (ConvertTo-FlatJson $tv) -Source "Task sequence '$name' v$($tv.versionNo) ($($tv.status -replace '_', ' '))"
+    }
+
+    # Boot images (certificate, drivers, StifleR client, WinRE, extra files)
+    $bootImages = @(Get-DeployRMetadata -Type BootImage -PageSize 5000)
+    foreach ($b in $bootImages) {
+        Add-Reference -Refs $refs -Text (ConvertTo-FlatJson $b) -Source "Boot image '$($b.name)'"
+    }
+
+    # Step definitions (e.g. a script stored in a content item)
+    $stepDefinitions = @(Get-DeployRMetadata -Type StepDefinition -PageSize 5000)
+    foreach ($s in $stepDefinitions) {
+        Add-Reference -Refs $refs -Text (ConvertTo-FlatJson $s) -Source "Step definition '$($s.name)'"
+    }
+
+    # Duplicates (item level, unprotected items of the same purpose)
+    $userItems = @($items | Where-Object { -not (Test-ProtectedItem $_) })
+    $dupOf = @{}
+    foreach ($a in $userItems) {
+        foreach ($b in $userItems) {
+            if ($a.id -eq $b.id -or [string]$a.contentItemPurpose -ne [string]$b.contentItemPurpose) { continue }
+            # "Name 2", "Name (2)", "Name copy", "Name - Copy" next to an item called exactly "Name"
+            $pattern = '^' + [regex]::Escape(([string]$b.name).Trim()) + '\s*(-\s*)?(\(copy\)|copy|\(\d+\)|\d+)$'
+            if (([string]$a.name).Trim() -match $pattern) { $dupOf[[string]$a.id] = "same name as '$($b.name)'"; break }
+        }
+    }
+    $byHash = @{}
+    foreach ($it in $userItems) {
+        foreach ($v in @($it.versions)) {
+            $h = [string]$v.hash
+            if (-not $h) { continue }
+            if (-not $byHash.ContainsKey($h)) { $byHash[$h] = [System.Collections.Generic.List[object]]::new() }
+            if (-not $byHash[$h].Contains($it)) { $byHash[$h].Add($it) }
+        }
+    }
+    foreach ($h in @($byHash.Keys)) {
+        $group = @($byHash[$h])
+        if ($group.Count -lt 2) { continue }
+        # Keep a referenced one, otherwise the oldest; the others are duplicates of it
+        $keep = $group | Where-Object { $refs.ContainsKey(([string]$_.id).ToLowerInvariant()) } | Select-Object -First 1
+        if (-not $keep) { $keep = $group | Sort-Object { [long]$_.createdDate } | Select-Object -First 1 }
+        foreach ($g in $group) {
+            if ([string]$g.id -ne [string]$keep.id -and -not $dupOf.ContainsKey([string]$g.id)) {
+                $dupOf[[string]$g.id] = "same content (hash) as '$($keep.name)'"
+            }
+        }
+    }
+
+    # One row per content item version
+    $rows = [System.Collections.Generic.List[object]]::new()
+    foreach ($it in $items) {
+        $id = ([string]$it.id).ToLowerInvariant()
+        $protected = Test-ProtectedItem $it
+        $ref = if ($refs.ContainsKey($id)) { $refs[$id] } else { $null }
+        $versions = @($it.versions | Sort-Object { [int]$_.versionNo } -Descending)
+        $rank = 0
+        foreach ($v in $versions) {
+            $rank++
+            $vn = [int]$v.versionNo
+            $inUse = ($null -ne $ref) -and ($ref.All -or $ref.Versions.ContainsKey($vn))
+            if ($protected) {
+                $finding = 'Protected'; $reason = 'DeployR system content. AppFetchR never deletes it.'
+            }
+            elseif ($inUse) {
+                $finding = 'In use'; $reason = 'This version is referenced (see Used by).'
+            }
+            elseif ($null -eq $ref) {
+                if ($dupOf.ContainsKey([string]$it.id)) {
+                    $finding = 'Duplicate'; $reason = "Not referenced anywhere; $($dupOf[[string]$it.id])."
+                }
+                else {
+                    $finding = 'Unused'; $reason = 'Not referenced by any task sequence, boot image or step definition.'
+                }
+            }
+            elseif ($rank -gt $KeepVersions) {
+                $finding = 'Old version'; $reason = "Not referenced, and older than the newest $KeepVersions version(s) of this item."
+            }
+            else {
+                $finding = 'Kept'; $reason = "Not referenced itself, but one of the newest $KeepVersions version(s) of an item that is in use."
+            }
+            $info = if ([string]$v.status -eq 'In_Development' -and $inUse) { 'Status is In development, but a task sequence uses it.' } else { '' }
+            $rows.Add([pscustomobject]@{
+                Key              = "$id|$vn"
+                ItemId           = [string]$it.id
+                Name             = [string]$it.name
+                Version          = $vn
+                Status           = [string]$v.status
+                Purpose          = [string]$it.contentItemPurpose
+                Type             = [string]$it.contentItemType
+                Size             = [long]$v.contentSize
+                Hash             = [string]$v.hash
+                Command          = [string]$v.installationCommandLine
+                Path             = [string]$v.relativePath
+                Created          = $v.createdDate
+                Description      = [string]$v.description
+                Protected        = [bool]$protected
+                InUse            = [bool]$inUse
+                UsedBy           = @(if ($null -ne $ref) { $ref.By })
+                Finding          = $finding
+                Reason           = $reason
+                Info             = $info
+                Deletable        = ($finding -in 'Unused', 'Old version', 'Duplicate')
+                ItemVersionCount = $versions.Count
+                ItemObject       = $it
+                VersionObject    = $v
+            })
+        }
+    }
+
+    return [pscustomobject]@{
+        Rows                 = $rows
+        Items                = $items
+        ItemCount            = $items.Count
+        TaskSequenceVersions = $tsVersions.Count
+        BootImages           = $bootImages.Count
+        StepDefinitions      = $stepDefinitions.Count
+    }
+}
+
+function Test-UnderRoot {
+    <# True when Path is strictly inside one of the roots (never a root itself). #>
+    param([string]$Path, [string[]]$Roots)
+    try { $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\') } catch { return $false }
+    foreach ($r in $Roots) {
+        $root = [System.IO.Path]::GetFullPath($r).TrimEnd('\')
+        if ($full.StartsWith($root + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Get-VersionFileList {
+    <# Files DeployR holds for one content version: @{ Rel = 'sub\file.msi'; Length = 123 } #>
+    param([string]$ItemId, [int]$Version)
+    $info = @(Get-DeployRContentItemVersionContentInfo -ContentId $ItemId -ContentVersion "$Version")
+    $files = foreach ($f in $info) {
+        if ([string]$f.attributes -match 'Directory') { continue }
+        $rel = (([string]$f.fullName) -replace '^\.[\\/]', '') -replace '/', '\'
+        if ($rel) { [pscustomobject]@{ Rel = $rel; Length = [long]$f.length } }
+    }
+    return @($files)
+}
+
+function Test-FolderMatchesFiles {
+    <# Exact match: same number of files, same relative paths, same sizes. Nothing extra, nothing missing. #>
+    param([string]$Folder, [object[]]$Files)
+    $actual = @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Force -ErrorAction Stop)
+    if ($actual.Count -ne $Files.Count) { return $false }
+    $want = @{}
+    foreach ($f in $Files) { $want[$f.Rel.ToLowerInvariant()] = [long]$f.Length }
+    $prefix = $Folder.TrimEnd('\') + '\'
+    foreach ($a in $actual) {
+        $rel = $a.FullName.Substring($prefix.Length).ToLowerInvariant()
+        if (-not $want.ContainsKey($rel) -or $want[$rel] -ne [long]$a.Length) { return $false }
+    }
+    return $true
+}
+
+function Find-SourceFolder {
+    <#
+      Returns @{ Path; Reason }. Path is set only when exactly ONE folder inside the source roots
+      holds exactly the files DeployR has for this version.
+      Candidates: the "Source: <folder>" that AppFetchR 1.5+ writes into the version description,
+      plus folders found by searching the roots for the version's largest file.
+    #>
+    param([object[]]$Files, [string[]]$Roots, [string]$Description)
+    if (-not $Roots.Count) { return @{ Path = $null; Reason = 'no source roots set' } }
+    if (-not $Files.Count) { return @{ Path = $null; Reason = 'DeployR returned no file list' } }
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    if ($Description -match '(?i)Source:\s*(.+?)\s*$') { $candidates.Add($Matches[1].Trim()) }
+    $anchor = $Files | Sort-Object Length -Descending | Select-Object -First 1
+    $anchorName = Split-Path $anchor.Rel -Leaf
+    $levelsUp = ($anchor.Rel -split '\\').Count - 1          # sub-folders inside the version folder
+    foreach ($root in $Roots) {
+        foreach ($hit in @(Get-ChildItem -LiteralPath $root -Recurse -Depth 6 -File -Filter $anchorName -ErrorAction SilentlyContinue)) {
+            if ([long]$hit.Length -ne [long]$anchor.Length) { continue }
+            $dir = $hit.Directory
+            for ($i = 0; $i -lt $levelsUp -and $dir; $i++) { $dir = $dir.Parent }
+            if ($dir) { $candidates.Add($dir.FullName) }
+        }
+    }
+    $matched = @($candidates | Sort-Object -Unique | Where-Object {
+        $c = $_
+        try {
+            (Test-UnderRoot -Path $c -Roots $Roots) -and (Test-Path -LiteralPath $c -PathType Container) -and (Test-FolderMatchesFiles -Folder $c -Files $Files)
+        }
+        catch { $false }
+    })
+    if ($matched.Count -eq 1) { return @{ Path = $matched[0]; Reason = 'files match DeployR exactly' } }
+    if ($matched.Count -gt 1) { return @{ Path = $null; Reason = "$($matched.Count) folders match - left alone" } }
+    return @{ Path = $null; Reason = 'no folder with exactly these files' }
+}
+
+function Remove-SourceFolder {
+    <#
+      Moves the folder into $BackupFolder (when given) or deletes it permanently.
+      Afterwards removes the parent folder too if it is now empty and still inside a source root.
+    #>
+    param([string]$Path, [string[]]$Roots, [string]$BackupFolder)
+    if (-not (Test-UnderRoot -Path $Path -Roots $Roots)) { throw 'folder is not inside a source root' }
+    if ($BackupFolder) {
+        New-Item -ItemType Directory -Path $BackupFolder -Force | Out-Null
+        $dest = Join-Path $BackupFolder (Split-Path $Path -Leaf)
+        if (Test-Path -LiteralPath $dest) { $dest = "$dest-$(Get-Date -Format 'HHmmss')" }
+        if ([System.IO.Path]::GetPathRoot($Path) -eq [System.IO.Path]::GetPathRoot($BackupFolder)) {
+            Move-Item -LiteralPath $Path -Destination $dest
+        }
+        else {
+            # Different drives: copy, verify, then delete the original
+            Copy-Item -LiteralPath $Path -Destination $dest -Recurse
+            $src = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force)
+            $dst = @(Get-ChildItem -LiteralPath $dest -Recurse -File -Force)
+            if ($src.Count -ne $dst.Count -or ($src | Measure-Object Length -Sum).Sum -ne ($dst | Measure-Object Length -Sum).Sum) {
+                throw 'the copy in the backup folder does not match - the source folder was left in place'
+            }
+            Remove-Item -LiteralPath $Path -Recurse -Force
+        }
+    }
+    else {
+        Remove-Item -LiteralPath $Path -Recurse -Force
+    }
+    if (Test-Path -LiteralPath $Path) { throw 'folder still exists' }
+    $parent = Split-Path $Path -Parent
+    if ($parent -and (Test-UnderRoot -Path $parent -Roots $Roots) -and -not (Get-ChildItem -LiteralPath $parent -Force | Select-Object -First 1)) {
+        Remove-Item -LiteralPath $parent -Force
+    }
+    return $dest
+}
+
+
+# ===========================================================================
+# Clean up tab: same area as the Import controls (search row down to the action bar)
+# ===========================================================================
+$script:ValidBackup = $null
+$script:CleanRoots = @()
+$script:KeepVersions = 2
+try { if ([int]$settings.KeepVersions -in 1, 2, 3) { $script:KeepVersions = [int]$settings.KeepVersions } } catch {}
+
+$cleanPanel = New-Object System.Windows.Forms.Panel
+$cleanPanel.Location = New-Object System.Drawing.Point(0, 146)
+$cleanPanel.Size = New-Object System.Drawing.Size(1100, 568)
+$cleanPanel.Anchor = $anchorTLR
+$cleanPanel.BackColor = $Theme.Bg
+$cleanPanel.Visible = $false
+$form.Controls.Add($cleanPanel)
+
+# Backup folder: a bar like the setup summary; click to choose the folder
+function Set-CleanBackup {
+    param([string]$Path)
+    $r = Test-BackupFolder $Path
+    if ($r.Ok) { $script:ValidBackup = $r.Path; Save-Settings }
+    $backupTip.SetToolTip($backupBar, $r.Message)
+    $backupBar.Invalidate()
+    return $r
+}
+$backupTip = New-Object System.Windows.Forms.ToolTip
+$backupBar = New-Object System.Windows.Forms.Panel
+$backupBar.Location = New-Object System.Drawing.Point(28, 0)
+$backupBar.Size = New-Object System.Drawing.Size(560, 34)
+$backupBar.Anchor = $anchorTLR
+$backupBar.BackColor = $Theme.Bg
+$backupBar.Cursor = [System.Windows.Forms.Cursors]::Hand
+$backupBar.Tag = @{ Hover = $false }
+$backupBar.Add_Paint({
+    param($s, $e)
+    $g = $e.Graphics
+    $ok = [bool]$script:ValidBackup
+    $border = if (-not $ok) { $Theme.Err } elseif ($s.Tag.Hover) { $Theme.Muted } else { $Theme.Border }
+    Invoke-RoundedFill -G $g -Control $s -Fill $Theme.Panel -Border $border -Radius 8
+    $b = New-Object System.Drawing.SolidBrush($(if ($ok) { $Theme.Ok } else { $Theme.Err }))
+    $g.FillEllipse($b, [float]14, [float](($s.Height - 8) / 2), [float]8, [float]8); $b.Dispose()
+    $flags = [System.Windows.Forms.TextFormatFlags]'VerticalCenter, SingleLine, PathEllipsis'
+    $caption = 'BACKUP FOLDER'
+    $capW = [System.Windows.Forms.TextRenderer]::MeasureText($caption, $FontLabel).Width
+    [System.Windows.Forms.TextRenderer]::DrawText($g, $caption, $FontLabel,
+        (New-Object System.Drawing.Rectangle(30, 0, $capW, $s.Height)), $Theme.Muted, $flags)
+    $value = if ($ok) { $script:ValidBackup } else { 'Not set - click to choose' }
+    $valX = 30 + $capW + 6
+    [System.Windows.Forms.TextRenderer]::DrawText($g, $value, $FontNormal,
+        (New-Object System.Drawing.Rectangle($valX, 0, [Math]::Max(0, $s.Width - $valX - 12), $s.Height)),
+        $(if ($ok) { $Theme.Text } else { $Theme.Err }), $flags)
+})
+$backupBar.Add_MouseEnter({ $this.Tag.Hover = $true; $this.Invalidate() })
+$backupBar.Add_MouseLeave({ $this.Tag.Hover = $false; $this.Invalidate() })
+$backupBar.Add_Resize({ $this.Invalidate() })
+$backupBar.Add_Click({
+    if ($script:Busy) { return }
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = 'Backup folder: every content item is exported here before it is deleted'
+    $dlg.UseDescriptionForTitle = $true
+    $start = if ($script:ValidBackup -and (Test-Path -LiteralPath $script:ValidBackup -PathType Container)) { $script:ValidBackup } else { $null }
+    if ($start) { $dlg.SelectedPath = $start }
+    if ($dlg.ShowDialog() -eq 'OK') {
+        $r = Set-CleanBackup $dlg.SelectedPath
+        if (-not $r.Ok) { [void](Show-AppFetchRDialog -Title 'Backup folder' -Kind Warning -Message $r.Message) }
+    }
+})
+$cleanPanel.Controls.Add($backupBar)
+
+# Keep newest N versions
+$labelKeep = New-ThemedLabel -Text 'KEEP NEWEST VERSIONS' -X 700 -Y 0 -W 214 -H 34
+$labelKeep.TextAlign = 'MiddleRight'
+$labelKeep.Anchor = $anchorTR
+$cleanPanel.Controls.Add($labelKeep)
+$keepButtons = @()
+$keepX = 924
+foreach ($n in 1, 2, 3) {
+    $kb = New-ThemedButton -Text "$n" -X $keepX -Y 0 -W 44
+    $kb.Anchor = $anchorTR
+    $kb.Tag.Selected = ($n -eq $script:KeepVersions)
+    $kb.Add_Click({
+        if ($script:Busy) { return }
+        $script:KeepVersions = [int]$this.Text
+        foreach ($b in $keepButtons) { $b.Tag.Selected = ($b.Text -eq $this.Text); $b.Invalidate() }
+        Save-Settings
+        Invoke-CleanAnalysis
+    })
+    $cleanPanel.Controls.Add($kb)
+    $keepButtons += $kb
+    $keepX += 52
+}
+
+# Summary tiles
+$script:CleanStats = @{}
+function New-StatTile {
+    param([string]$Key, [string]$Caption, [int]$X, [int]$W, [System.Windows.Forms.AnchorStyles]$Anchor)
+    $tile = New-Object System.Windows.Forms.Panel
+    $tile.Location = New-Object System.Drawing.Point($X, 46)
+    $tile.Size = New-Object System.Drawing.Size($W, 58)
+    $tile.Anchor = $Anchor
+    $tile.BackColor = $Theme.Bg
+    $tile.Tag = @{ Key = $Key; Caption = $Caption }
+    $tile.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        Invoke-RoundedFill -G $g -Control $s -Fill $Theme.Panel -Border $Theme.Border -Radius 8
+        $flags = [System.Windows.Forms.TextFormatFlags]'Left, Top, SingleLine, EndEllipsis'
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Caption, $FontLabel,
+            (New-Object System.Drawing.Rectangle(14, 8, ($s.Width - 28), 18)), $Theme.Muted, $flags)
+        $stat = $script:CleanStats[$s.Tag.Key]
+        $text = if ($stat) { $stat.Text } else { '-' }
+        $color = if ($stat -and $stat.Color) { $stat.Color } else { $Theme.Text }
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $text, $FontSection,
+            (New-Object System.Drawing.Rectangle(14, 28, ($s.Width - 28), 24)), $color, $flags)
+    })
+    $tile.Add_Resize({ $this.Invalidate() })
+    $cleanPanel.Controls.Add($tile)
+    return $tile
+}
+$tileW = [int]((1044 - 24) / 4)
+$cleanTiles = @(
+    (New-StatTile -Key 'Total' -Caption 'ALL CONTENT' -X 28 -W $tileW -Anchor $anchorTL),
+    (New-StatTile -Key 'Yours' -Caption 'YOUR CONTENT' -X (28 + ($tileW + 8)) -W $tileW -Anchor $anchorTL),
+    (New-StatTile -Key 'Protected' -Caption 'DEPLOYR (PROTECTED)' -X (28 + 2 * ($tileW + 8)) -W $tileW -Anchor $anchorTL),
+    (New-StatTile -Key 'Findings' -Caption 'COULD BE FREED' -X (28 + 3 * ($tileW + 8)) -W $tileW -Anchor $anchorTLR)
+)
+
+# Filters
+$script:CleanFilter = 'Findings'
+$filterDefs = [ordered]@{
+    'Findings'    = 'Findings'
+    'All'         = 'All'
+    'Unused'      = 'Unused'
+    'Old version' = 'Old versions'
+    'Duplicate'   = 'Duplicates'
+    'In use'      = 'In use'
+    'Protected'   = 'Protected'
+}
+$filterButtons = @()
+$fx = 28
+foreach ($key in $filterDefs.Keys) {
+    $fb = New-ThemedButton -Text $filterDefs[$key] -X $fx -Y 114 -W 128
+    $fb.Tag.FilterKey = $key
+    $fb.Tag.Selected = ($key -eq $script:CleanFilter)
+    $fb.Add_Click({
+        $script:CleanFilter = $this.Tag.FilterKey
+        foreach ($b in $filterButtons) { $b.Tag.Selected = ($b.Tag.FilterKey -eq $script:CleanFilter); $b.Invalidate() }
+        Update-CleanGrid
+    })
+    $cleanPanel.Controls.Add($fb)
+    $filterButtons += $fb
+    $fx += 128 + 8
+}
+
+# --- Content grid (left) ---
+$gridClean = New-Object System.Windows.Forms.DataGridView
+Set-GridTheme $gridClean
+$gridClean.ReadOnly = $true
+$gridClean.MultiSelect = $false
+$pickCol = New-Object System.Windows.Forms.DataGridViewCheckBoxColumn
+$pickCol.Name = 'Pick'; $pickCol.HeaderText = ''; $pickCol.AutoSizeMode = 'None'; $pickCol.Width = 40
+[void]$gridClean.Columns.Add($pickCol)
+foreach ($c in @(@('Name', 36), @('Ver', 7), @('Status', 13), @('Purpose', 14), @('Size', 11), @('Finding', 15), @('Key', 1))) {
+    $col = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
+    $col.Name = $c[0]; $col.HeaderText = $c[0].ToUpper(); $col.FillWeight = $c[1]
+    $col.SortMode = 'NotSortable'
+    [void]$gridClean.Columns.Add($col)
+}
+$gridClean.Columns['Key'].Visible = $false
+$gridClean.Columns['Size'].DefaultCellStyle.Alignment = 'MiddleRight'
+$gridClean.Columns['Size'].HeaderCell.Style.Alignment = 'MiddleRight'
+$cleanPanel.Controls.Add((New-RoundedContainer -Child $gridClean -X 28 -Y 158 -W 700 -H 358 -Anchor $anchorAll))
+Add-SlimScrollBar $gridClean
+Add-EmptyHint $gridClean 'Enter the DeployR passcode and click Connect to analyse the content'
+
+# --- Details (right): a one-column grid, so it gets the same slim scrollbar as the other grids ---
+$gridCleanDetails = New-Object System.Windows.Forms.DataGridView
+Set-GridTheme $gridCleanDetails
+$gridCleanDetails.ColumnHeadersVisible = $false
+$gridCleanDetails.ReadOnly = $true
+$gridCleanDetails.CellBorderStyle = 'None'
+$gridCleanDetails.ClipboardCopyMode = 'EnableWithoutHeaderText'
+$gridCleanDetails.AutoSizeRowsMode = 'AllCells'
+$gridCleanDetails.DefaultCellStyle.WrapMode = [System.Windows.Forms.DataGridViewTriState]::True
+$gridCleanDetails.DefaultCellStyle.Padding = New-Object System.Windows.Forms.Padding(2, 1, 8, 1)
+$gridCleanDetails.DefaultCellStyle.SelectionBackColor = $Theme.Panel        # no visible selection
+$gridCleanDetails.DefaultCellStyle.SelectionForeColor = $Theme.Text
+$gridCleanDetails.AlternatingRowsDefaultCellStyle.BackColor = $Theme.Panel
+$cleanDetailsCol = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
+$cleanDetailsCol.Name = 'Line'
+[void]$gridCleanDetails.Columns.Add($cleanDetailsCol)
+$cleanDetailsBox = New-RoundedContainer -Child $gridCleanDetails -X 736 -Y 158 -W 336 -H 358 -Anchor $anchorTRB
+$cleanDetailsBox.Padding = New-Object System.Windows.Forms.Padding(10, 10, 8, 10)
+$cleanPanel.Controls.Add($cleanDetailsBox)
+Add-SlimScrollBar $gridCleanDetails
+
+function Set-CleanDetails {
+    <# Fills the details panel. -Lines: list of @{ Text; Color; Font } (Color/Font optional). #>
+    param([object[]]$Lines)
+    $gridCleanDetails.Rows.Clear()
+    foreach ($l in $Lines) {
+        $i = $gridCleanDetails.Rows.Add([string]$l.Text)
+        $style = $gridCleanDetails.Rows[$i].DefaultCellStyle
+        if ($l.Color) { $style.ForeColor = $l.Color; $style.SelectionForeColor = $l.Color }
+        if ($l.Font) { $style.Font = $l.Font }
+    }
+    $gridCleanDetails.ClearSelection()
+    Set-GridFirstRow -Grid $gridCleanDetails -Index 0
+}
+
+function Get-FindingColor {
+    param([string]$Finding)
+    switch ($Finding) {
+        'Unused' { $Theme.Warn }
+        'Duplicate' { $Theme.Warn }
+        'Old version' { $Theme.Accent }
+        'In use' { $Theme.Ok }
+        default { $Theme.Muted }      # Protected, Kept
+    }
+}
+
+# Finding as a coloured pill
+$gridClean.Add_CellPainting({
+    param($s, $e)
+    if ($e.RowIndex -lt 0 -or $s.Columns[$e.ColumnIndex].Name -ne 'Finding') { return }
+    $e.PaintBackground($e.CellBounds, $true)
+    $text = [string]$e.Value
+    if ($text) {
+        $g = $e.Graphics
+        $g.SmoothingMode = 'AntiAlias'
+        $color = Get-FindingColor $text
+        $tw = [System.Windows.Forms.TextRenderer]::MeasureText($text, $FontSmall).Width + 16
+        $h = 20
+        $rect = New-Object System.Drawing.RectangleF(($e.CellBounds.X + 6), ($e.CellBounds.Y + ($e.CellBounds.Height - $h) / 2), $tw, $h)
+        $path = New-RoundedPath -Rect $rect -Radius 10
+        $b = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(45, $color))
+        $g.FillPath($b, $path); $b.Dispose(); $path.Dispose()
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $text, $FontSmall, [System.Drawing.Rectangle]::Round($rect), $color,
+            [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, SingleLine')
+    }
+    $e.Handled = $true
+})
+
+# Custom checkbox: accent box + tick when ticked, dim box with a dash when the row can't be ticked
+$script:CleanHoverRow = -1
+$gridClean.Add_CellPainting({
+    param($s, $e)
+    if ($e.ColumnIndex -ne 0 -or $e.RowIndex -lt 0) { return }
+    $e.PaintBackground($e.CellBounds, $true)
+    $g = $e.Graphics
+    $g.SmoothingMode = 'AntiAlias'
+    $size = 18
+    $x = $e.CellBounds.X + [int](($e.CellBounds.Width - $size) / 2)
+    $y = $e.CellBounds.Y + [int](($e.CellBounds.Height - $size) / 2)
+    $rect = New-Object System.Drawing.RectangleF($x, $y, $size, $size)
+    $path = New-RoundedPath -Rect $rect -Radius 5
+    $checked = ($e.Value -eq $true)
+    $hover = ($script:CleanHoverRow -eq $e.RowIndex)
+    $r = $script:CleanRowByKey[[string]$s.Rows[$e.RowIndex].Tag]
+    $blocked = -not ($r -and $r.Deletable)
+    if ($blocked) {
+        $brush = New-Object System.Drawing.SolidBrush($Theme.Panel)
+        $g.FillPath($brush, $path); $brush.Dispose()
+        $pen = New-Object System.Drawing.Pen($Theme.Header, 1.5)
+        $g.DrawPath($pen, $path); $pen.Dispose()
+        $pen = New-Object System.Drawing.Pen($Theme.Border, 2)
+        $g.DrawLine($pen, [float]($x + 5), [float]($y + 9), [float]($x + 13), [float]($y + 9)); $pen.Dispose()
+    }
+    elseif ($checked) {
+        $brush = New-Object System.Drawing.SolidBrush($(if ($hover) { $Theme.ErrHov } else { $Theme.Err }))
+        $g.FillPath($brush, $path); $brush.Dispose()
+        $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 2)
+        $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
+        $points = [System.Drawing.PointF[]]@(
+            (New-Object System.Drawing.PointF(($x + 4.5), ($y + 9.5))),
+            (New-Object System.Drawing.PointF(($x + 7.8), ($y + 12.8))),
+            (New-Object System.Drawing.PointF(($x + 13.5), ($y + 5.8))))
+        $g.DrawLines($pen, $points); $pen.Dispose()
+    }
+    else {
+        $brush = New-Object System.Drawing.SolidBrush($Theme.Bg)
+        $g.FillPath($brush, $path); $brush.Dispose()
+        $pen = New-Object System.Drawing.Pen($(if ($hover) { $Theme.Muted } else { $Theme.Border }), 1.5)
+        $g.DrawPath($pen, $path); $pen.Dispose()
+    }
+    $path.Dispose()
+    $e.Handled = $true
+})
+$gridClean.Add_CellMouseEnter({
+    param($s, $e)
+    if ($e.ColumnIndex -eq 0 -and $e.RowIndex -ge 0) {
+        $script:CleanHoverRow = $e.RowIndex
+        $s.InvalidateCell(0, $e.RowIndex)
+        $s.Cursor = [System.Windows.Forms.Cursors]::Hand
+    }
+})
+$gridClean.Add_CellMouseLeave({
+    param($s, $e)
+    if ($e.ColumnIndex -eq 0 -and $e.RowIndex -ge 0) {
+        $script:CleanHoverRow = -1
+        if ($e.RowIndex -lt $s.RowCount) { $s.InvalidateCell(0, $e.RowIndex) }
+        $s.Cursor = [System.Windows.Forms.Cursors]::Default
+    }
+})
+
+# --- Action bar (bottom): status + progress left, buttons right ---
+$labelCleanStatus = New-ThemedLabel -Text 'Enter the DeployR passcode and click Connect to analyse the content.' -X 28 -Y 534 -W 700 -H 34 -Font $FontNormal -Color $Theme.Muted
+$labelCleanStatus.TextAlign = 'MiddleLeft'
+$labelCleanStatus.Anchor = $anchorBLR
+$labelCleanStatus.AutoEllipsis = $true
+$buttonRefresh = New-ThemedButton -Text 'Refresh' -X 744 -Y 534 -W 150
+$buttonRefresh.Anchor = $anchorBR
+$buttonRefresh.Enabled = $false
+$cleanPanel.Controls.Add($buttonRefresh)
+$buttonDelete = New-ThemedButton -Text 'Delete selected' -X 902 -Y 534 -W 170 -Danger
+$buttonDelete.Anchor = $anchorBR
+$buttonDelete.Enabled = $false
+$cleanPanel.Controls.Add($buttonDelete)
+
+$progressClean = New-Object System.Windows.Forms.Panel
+$progressClean.Location = New-Object System.Drawing.Point(388, 548)
+$progressClean.Size = New-Object System.Drawing.Size(340, 6)
+$progressClean.Anchor = $anchorBLR
+$progressClean.BackColor = $Theme.Bg
+$progressClean.Visible = $false
+$progressClean.Tag = @{ Value = 0.0; Color = $Theme.Accent }
+$progressClean.Add_Paint({
+    param($s, $e)
+    $g = $e.Graphics
+    $g.Clear($Theme.Bg)
+    $g.SmoothingMode = 'AntiAlias'
+    $track = New-RoundedPath -Rect (New-Object System.Drawing.RectangleF(0, 0, ($s.Width - 1), ($s.Height - 1))) -Radius 3
+    $b = New-Object System.Drawing.SolidBrush($Theme.Header); $g.FillPath($b, $track); $b.Dispose(); $track.Dispose()
+    $w = [float](($s.Width - 1) * $s.Tag.Value)
+    if ($w -ge 1) {
+        $w = [Math]::Max($w, [float]($s.Height - 1))
+        $fill = New-RoundedPath -Rect (New-Object System.Drawing.RectangleF(0, 0, $w, ($s.Height - 1))) -Radius 3
+        $b = New-Object System.Drawing.SolidBrush($s.Tag.Color); $g.FillPath($b, $fill); $b.Dispose(); $fill.Dispose()
+    }
+})
+$progressClean.Add_Resize({ $this.Invalidate() })
+$cleanPanel.Controls.Add($progressClean)
+$cleanPanel.Controls.Add($labelCleanStatus)
+
+function Set-CleanStatus {
+    param([string]$Text, $Color = $Theme.Muted, [switch]$Log)
+    $labelCleanStatus.Text = $Text
+    $labelCleanStatus.ForeColor = $Color
+    $statusTip.SetToolTip($labelCleanStatus, $Text)
+    if ($Log) {
+        $lvl = if ($Color -eq $Theme.Err) { 'Error' } elseif ($Color -eq $Theme.Warn) { 'Warn' } elseif ($Color -eq $Theme.Ok) { 'Success' } else { 'Info' }
+        Write-Log $Text -Level $lvl
+    }
+    [System.Windows.Forms.Application]::DoEvents()
+}
+
+function Show-CleanProgress {
+    param([bool]$Visible)
+    $right = $buttonRefresh.Left - 16
+    if ($Visible) {
+        $labelCleanStatus.Anchor = [System.Windows.Forms.AnchorStyles]'Bottom, Left'
+        $labelCleanStatus.Width = 344
+        $progressClean.Left = 28 + 344 + 16
+        $progressClean.Width = [Math]::Max(60, $right - $progressClean.Left)
+    }
+    else {
+        $labelCleanStatus.Anchor = $anchorBLR
+        $labelCleanStatus.Width = $right - 28
+    }
+    $progressClean.Visible = $Visible
+}
+
+function Set-CleanProgress {
+    param([double]$Value, $Color)
+    $progressClean.Tag.Value = [Math]::Min(1.0, [Math]::Max(0.0, $Value))
+    if ($Color) { $progressClean.Tag.Color = $Color }
+    $progressClean.Invalidate()
+    [System.Windows.Forms.Application]::DoEvents()
+}
+
+
+# ===========================================================================
+# State, grid and details
+# ===========================================================================
+$script:CleanAnalysis = $null
+$script:CleanPicked = [System.Collections.Generic.HashSet[string]]::new()
+$script:CleanRowByKey = @{}
+
+$FindingOrder = @{ 'Unused' = 0; 'Duplicate' = 1; 'Old version' = 2; 'Kept' = 3; 'In use' = 4; 'Protected' = 5 }
+
+function Test-FilterMatch {
+    param($Row)
+    switch ($script:CleanFilter) {
+        'All' { return $true }
+        'Findings' { return [bool]$Row.Deletable }
+        default { return ($Row.Finding -eq $script:CleanFilter) }
+    }
+}
+
+function Update-CleanSummary {
+    $rows = if ($script:CleanAnalysis) { @($script:CleanAnalysis.Rows) } else { @() }
+    if (-not $rows.Count) {
+        $script:CleanStats = @{}
+    }
+    else {
+        $all = ($rows | Measure-Object Size -Sum).Sum
+        $prot = ($rows | Where-Object Protected | Measure-Object Size -Sum).Sum
+        $find = @($rows | Where-Object Deletable)
+        $findSize = ($find | Measure-Object Size -Sum).Sum
+        $script:CleanStats = @{
+            Total     = @{ Text = "$(Format-Size $all)  -  $($script:CleanAnalysis.ItemCount) items" }
+            Yours     = @{ Text = Format-Size ($all - $prot) }
+            Protected = @{ Text = Format-Size $prot; Color = $Theme.Muted }
+            Findings  = @{ Text = $(if ($find.Count) { "$(Format-Size $findSize)  -  $($find.Count) version(s)" } else { 'Nothing to clean' })
+                           Color = $(if ($find.Count) { $Theme.Warn } else { $Theme.Ok }) }
+        }
+    }
+    foreach ($t in $cleanTiles) { $t.Invalidate() }
+    # Filter buttons show their counts
+    foreach ($b in $filterButtons) {
+        $key = $b.Tag.FilterKey
+        $n = switch ($key) {
+            'All' { $rows.Count }
+            'Findings' { @($rows | Where-Object Deletable).Count }
+            default { @($rows | Where-Object { $_.Finding -eq $key }).Count }
+        }
+        $b.Text = if ($rows.Count) { "$($filterDefs[$key])  ($n)" } else { $filterDefs[$key] }
+        $b.Invalidate()
+    }
+}
+
+function Update-CleanButtons {
+    if ($script:Busy) { $buttonDelete.Enabled = $false; $buttonRefresh.Enabled = $false; return }
+    $n = $script:CleanPicked.Count
+    $buttonDelete.Text = if ($n) { "Delete $n selected" } else { 'Delete selected' }
+    $buttonDelete.Enabled = ($n -gt 0)
+    $buttonDelete.Invalidate()
+    $buttonRefresh.Enabled = $script:Connected
+}
+
+function Update-CleanGrid {
+    $selectedKey = if ($gridClean.CurrentRow) { [string]$gridClean.CurrentRow.Tag } else { $null }
+    $gridClean.Rows.Clear()
+    $script:CleanRowByKey = @{}
+    if ($script:CleanAnalysis) {
+        foreach ($r in $script:CleanAnalysis.Rows) { $script:CleanRowByKey[$r.Key] = $r }
+        $rows = @($script:CleanAnalysis.Rows | Where-Object { Test-FilterMatch $_ } |
+            Sort-Object @{ Expression = { $FindingOrder[$_.Finding] } }, @{ Expression = { $_.Name } }, @{ Expression = { $_.Version }; Descending = $true })
+        foreach ($r in $rows) {
+            $i = $gridClean.Rows.Add($script:CleanPicked.Contains($r.Key), $r.Name, "v$($r.Version)", ($r.Status -replace '_', ' '),
+                $r.Purpose, (Format-Size $r.Size), $r.Finding, $r.Key)
+            $gridClean.Rows[$i].Tag = $r.Key
+            if ($r.Protected) { $gridClean.Rows[$i].DefaultCellStyle.ForeColor = $Theme.Muted }
+        }
+        $hint = switch ($script:CleanFilter) {
+            'Findings' { 'Nothing to clean up: every version is in use, kept or protected.' }
+            default { 'No rows for this filter.' }
+        }
+        Set-GridHint $gridClean $hint
+        $restore = $false
+        if ($selectedKey) {
+            foreach ($gr in $gridClean.Rows) {
+                if ([string]$gr.Tag -eq $selectedKey) { $gr.Selected = $true; $gridClean.CurrentCell = $gr.Cells['Name']; $restore = $true; break }
+            }
+        }
+        if (-not $restore -and $gridClean.RowCount) { $gridClean.ClearSelection() }
+    }
+    Update-CleanSummary
+    Update-CleanButtons
+    Show-CleanDetails
+}
+
+function Show-CleanDetails {
+    $gr = $gridClean.CurrentRow
+    $r = if ($gr -and $gr.Selected) { $script:CleanRowByKey[[string]$gr.Tag] } else { $null }
+    if (-not $r) {
+        $msg = if ($script:CleanAnalysis) { 'Select a row to see where it is used and why it was flagged.' } else { 'Connect to analyse the content.' }
+        Set-CleanDetails @(@{ Text = $msg; Color = $Theme.Muted })
+        return
+    }
+    $lines = [System.Collections.Generic.List[object]]::new()
+    $lines.Add(@{ Text = "$($r.Name)  -  v$($r.Version)"; Font = $FontLabel })
+    $lines.Add(@{ Text = '' })
+    $lines.Add(@{ Text = "$($r.Finding.ToUpper()):  $($r.Reason)"; Color = (Get-FindingColor $r.Finding) })
+    if ($r.Info) { $lines.Add(@{ Text = "Note:  $($r.Info)"; Color = $Theme.Warn }) }
+    $lines.Add(@{ Text = '' })
+    $lines.Add(@{ Text = "Status:  $($r.Status -replace '_', ' ')" })
+    $lines.Add(@{ Text = "Purpose:  $($r.Purpose) ($($r.Type))" })
+    $lines.Add(@{ Text = "Size:  $(Format-Size $r.Size)" })
+    $lines.Add(@{ Text = "Created:  $(Format-UnixDate $r.Created)" })
+    $lines.Add(@{ Text = "Versions of this item:  $($r.ItemVersionCount)" })
+    if ($r.Description) { $lines.Add(@{ Text = "Description:  $($r.Description)" }) }
+    if ($r.Command) { $lines.Add(@{ Text = "Command:  $($r.Command)" }) }
+    if ($r.Path) { $lines.Add(@{ Text = "Path:  $($r.Path)"; Color = $Theme.Muted }) }
+    if ($r.Hash) { $lines.Add(@{ Text = "Hash:  $($r.Hash)"; Color = $Theme.Muted }) }
+    $lines.Add(@{ Text = '' })
+    if ($r.UsedBy.Count) {
+        $lines.Add(@{ Text = 'USED BY (this item)'; Color = $Theme.Muted; Font = $FontLabel })
+        foreach ($u in $r.UsedBy) { $lines.Add(@{ Text = "-  $u" }) }
+    }
+    else {
+        $lines.Add(@{ Text = 'USED BY:  nothing found'; Color = $Theme.Muted; Font = $FontLabel })
+        $lines.Add(@{ Text = 'Not referenced by task sequences, boot images or step definitions. Content requested at runtime by a script or a list variable cannot be seen here.'; Color = $Theme.Muted })
+    }
+    Set-CleanDetails $lines.ToArray()
+}
+
+function Switch-CleanPick {
+    param([int]$RowIndex)
+    if ($script:Busy -or $RowIndex -lt 0 -or $RowIndex -ge $gridClean.RowCount) { return }
+    $gr = $gridClean.Rows[$RowIndex]
+    $r = $script:CleanRowByKey[[string]$gr.Tag]
+    if (-not $r) { return }
+    if (-not $r.Deletable) {
+        $why = switch ($r.Finding) {
+            'Protected' { 'DeployR system content is protected.' }
+            'In use' { 'this version is in use.' }
+            default { "it is one of the newest $($script:KeepVersions) version(s), which are kept." }
+        }
+        Set-CleanStatus "Can't tick $($r.Name) v$($r.Version): $why" $Theme.Warn
+        return
+    }
+    if ($script:CleanPicked.Contains($r.Key)) { [void]$script:CleanPicked.Remove($r.Key); $gr.Cells['Pick'].Value = $false }
+    else { [void]$script:CleanPicked.Add($r.Key); $gr.Cells['Pick'].Value = $true }
+    $gridClean.InvalidateCell(0, $RowIndex)
+    Update-CleanButtons
+}
+
+
+function Invoke-CleanAnalysis {
+    if (-not $script:Connected) { return }
+    Set-CleanStatus 'Reading content items, task sequences, boot images and step definitions...' $Theme.Accent
+    $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        $a = Get-CleanupAnalysis -KeepVersions $script:KeepVersions
+        $script:CleanAnalysis = $a
+        # Drop ticks that no longer qualify
+        $valid = @{}
+        foreach ($r in $a.Rows) { if ($r.Deletable) { $valid[$r.Key] = $true } }
+        foreach ($k in @($script:CleanPicked)) { if (-not $valid.ContainsKey($k)) { [void]$script:CleanPicked.Remove($k) } }
+        Update-CleanGrid
+        # Keep the Import tab's "In DeployR" column in step with what DeployR now contains
+        $script:DeployRItems = @($a.Items)
+        $script:DeployRNames = @($a.Items | ForEach-Object { [string]$_.Name })
+        Update-InDeployRColumn
+        $labelConn.Text = "$Dot  Connected  -  $($a.ItemCount) content item(s) in DeployR"
+        $find = @($a.Rows | Where-Object Deletable)
+        Write-Log ("Analysed $($a.ItemCount) content item(s) against $($a.TaskSequenceVersions) task sequence version(s), " +
+            "$($a.BootImages) boot image(s) and $($a.StepDefinitions) step definition(s).")
+        if ($find.Count) {
+            Set-CleanStatus "$($find.Count) version(s) could be cleaned up ($(Format-Size (($find | Measure-Object Size -Sum).Sum))). Tick the ones you want to delete." $Theme.Warn
+        }
+        else { Set-CleanStatus 'Nothing to clean up.' $Theme.Ok }
+    }
+    catch {
+        $script:CleanAnalysis = $null
+        $script:CleanPicked.Clear()
+        Update-CleanGrid
+        Set-GridHint $gridClean 'Analysis failed - see the activity log. Nothing can be deleted.'
+        Set-CleanStatus "Analysis failed - nothing can be deleted: $($_.Exception.Message)" $Theme.Err -Log
+    }
+    finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
+}
+
+
+$gridClean.Add_SelectionChanged({ Show-CleanDetails })
+$gridClean.Add_CellMouseClick({
+    param($s, $e)
+    if ($e.RowIndex -ge 0 -and $e.ColumnIndex -eq 0 -and $e.Button -eq 'Left') { Switch-CleanPick $e.RowIndex }
+})
+$gridClean.Add_CellDoubleClick({
+    param($s, $e)
+    if ($e.RowIndex -ge 0 -and $e.ColumnIndex -gt 0) { Switch-CleanPick $e.RowIndex }
+})
+$gridClean.Add_KeyDown({
+    if ($_.KeyCode -eq 'Space' -and $gridClean.CurrentRow) { $_.SuppressKeyPress = $true; Switch-CleanPick $gridClean.CurrentRow.Index }
+})
+
+
+# --- Delete: re-check, confirm, export each item, then delete ---
+$buttonDelete.Add_Click({
+    if ($script:Busy -or $script:CleanPicked.Count -eq 0) { return }
+    $backup = Test-BackupFolder $script:ValidBackup
+    if (-not $backup.Ok) {
+        [void](Show-AppFetchRDialog -Title 'Backup folder' -Kind Warning -Message "Every item is exported before it is deleted (unless you skip the backup), so choose a backup folder first: click the BACKUP FOLDER bar.`r`n`r`n$($backup.Message)")
+        return
+    }
+    if (-not $script:Connected -and -not (Connect-AppFetchR)) { return }
+    # Source folders are only ever looked for inside the application source root
+    $script:CleanRoots = @(if ($script:ValidRoot) { $script:ValidRoot })
+
+    $script:Busy = $true
+    $controls = @($buttonConnect, $buttonSetup, $buttonRefresh, $buttonDelete, $backupBar) + $keepButtons + $filterButtons + $tabButtons
+    foreach ($ctl in $controls) { $ctl.Enabled = $false }
+    try {
+        # 1. Validate: read DeployR again and keep only ticks that still qualify
+        Set-CleanStatus 'Checking the ticked versions against DeployR again...' $Theme.Accent -Log
+        $fresh = Get-CleanupAnalysis -KeepVersions $script:KeepVersions
+        $byKey = @{}
+        foreach ($r in $fresh.Rows) { $byKey[$r.Key] = $r }
+        $ok = [System.Collections.Generic.List[object]]::new()
+        $dropped = [System.Collections.Generic.List[string]]::new()
+        foreach ($k in @($script:CleanPicked)) {
+            $r = $byKey[$k]
+            if ($r -and $r.Deletable -and -not $r.Protected -and -not $r.InUse) { $ok.Add($r) } else { $dropped.Add($k) }
+        }
+        $script:CleanAnalysis = $fresh
+        foreach ($k in $dropped) { [void]$script:CleanPicked.Remove($k) }
+        Update-CleanGrid
+        if ($dropped.Count) { Write-Log "$($dropped.Count) ticked version(s) no longer qualify (now in use, protected or gone) and were unticked." -Level Warn }
+        if ($ok.Count -eq 0) { Set-CleanStatus 'Nothing left to delete after the check. Nothing was changed.' $Theme.Warn -Log; return }
+
+        # 2. Plan: whole item when every version of it is ticked, otherwise single versions
+        $plan = @(foreach ($grp in ($ok | Group-Object ItemId)) {
+            $first = $grp.Group[0]
+            [pscustomobject]@{
+                ItemId     = $grp.Name
+                Name       = $first.Name
+                Whole      = ($grp.Count -eq $first.ItemVersionCount)
+                Rows       = @($grp.Group | Sort-Object Version)
+                Item       = $first.ItemObject
+                Size       = [long](($grp.Group | Measure-Object Size -Sum).Sum)
+                ExportSize = [long]((@($first.ItemObject.versions) | Measure-Object contentSize -Sum).Sum)
+            }
+        })
+        # 2b. Source folders (only when source roots are set): find and verify them BEFORE anything is deleted,
+        #     because DeployR can't list a version's files any more once it is gone
+        $sourceCount = 0
+        foreach ($r in $ok) {
+            $r | Add-Member -NotePropertyName SourceFolder -NotePropertyValue $null -Force
+            $r | Add-Member -NotePropertyName SourceFiles -NotePropertyValue @() -Force
+            $r | Add-Member -NotePropertyName SourceReason -NotePropertyValue '' -Force
+        }
+        if ($script:CleanRoots.Count) {
+            Set-CleanStatus 'Looking for matching source folders...' $Theme.Accent
+            $okKeys = @{}
+            foreach ($r in $ok) { $okKeys[$r.Key] = $true }
+            # Folders named as "Source:" by versions that stay in DeployR are never touched
+            $keptSources = @{}
+            foreach ($r in $fresh.Rows) {
+                if (-not $okKeys.ContainsKey($r.Key) -and $r.Description -match '(?i)Source:\s*(.+?)\s*$') {
+                    $keptSources[$Matches[1].Trim().TrimEnd('\').ToLowerInvariant()] = "$($r.Name) v$($r.Version)"
+                }
+            }
+            $claimed = @{}
+            foreach ($r in $ok) {
+                try {
+                    $files = Get-VersionFileList -ItemId $r.ItemId -Version $r.Version
+                    $src = Find-SourceFolder -Files $files -Roots $script:CleanRoots -Description $r.Description
+                }
+                catch { $files = @(); $src = @{ Path = $null; Reason = "file list not available: $($_.Exception.Message)" } }
+                if ($src.Path) {
+                    $k = $src.Path.TrimEnd('\').ToLowerInvariant()
+                    if ($keptSources.ContainsKey($k)) { $src = @{ Path = $null; Reason = "also the source of $($keptSources[$k]) - left alone" } }
+                    elseif ($claimed.ContainsKey($k)) { $src = @{ Path = $null; Reason = "same folder as $($claimed[$k]) - handled there" } }
+                    else { $claimed[$k] = "$($r.Name) v$($r.Version)" }
+                }
+                $r.SourceFolder = $src.Path
+                $r.SourceFiles = $files
+                $r.SourceReason = $src.Reason
+                if ($src.Path) { $sourceCount++ }
+            }
+        }
+
+        $total = [long](($ok | Measure-Object Size -Sum).Sum)
+        $listLines = [System.Collections.Generic.List[string]]::new()
+        foreach ($p in ($plan | Select-Object -First 10)) {
+            if ($p.Whole) { $listLines.Add("  -  $($p.Name)  (whole item, $(Format-Size $p.Size))") }
+            else { $listLines.Add("  -  $($p.Name)  (version $(($p.Rows | ForEach-Object { $_.Version }) -join ', '), $(Format-Size $p.Size))") }
+            if ($script:CleanRoots.Count) {
+                foreach ($r in $p.Rows) {
+                    $srcText = if ($r.SourceFolder) { $r.SourceFolder } else { "none ($($r.SourceReason))" }
+                    $listLines.Add("        source v$($r.Version): $srcText")
+                }
+            }
+        }
+        if ($plan.Count -gt 10) { $listLines.Add("  ...and $($plan.Count - 10) more (see the grid)") }
+        $runFolder = Join-Path $backup.Path (Get-Date -Format 'yyyyMMdd-HHmmss')
+        $checks = @(@{ Text = 'Skip backup - delete without exporting first'; CheckedYesText = 'Delete without backup' })
+        $sourceNote = ''
+        if ($sourceCount) {
+            $checks += @{ Text = "Also clean up $sourceCount matching source folder(s)" }
+            $sourceNote = "Source folders (if ticked) are moved into the backup folder, or deleted permanently when the backup is skipped.`r`n"
+        }
+        $answer = Show-AppFetchRDialog -Title "Delete $($ok.Count) version(s) from DeployR?" -Kind Warning -Buttons YesNo `
+            -YesText 'Export and delete' -NoText 'Cancel' -Checks $checks -Message (
+            ($listLines -join "`r`n") + "`r`n`r`n" +
+            "Total: $(Format-Size $total).`r`n" +
+            "Each item is exported to $runFolder first. If its export fails, it is not deleted.`r`n" +
+            $sourceNote +
+            "`r`nDeleting cannot be undone in DeployR. To bring an item back, import its export with Import-DeployRContentItem.")
+        $skipBackup = [bool]$script:DialogChecks[0]
+        $cleanSources = ($sourceCount -gt 0) -and [bool]$script:DialogChecks[1]
+        if ($answer -ne 'Yes') { Set-CleanStatus 'Cancelled. Nothing was deleted.' $Theme.Muted -Log; return }
+        if ($skipBackup) { Write-Log 'Backup skipped at your request: items are deleted without an export and cannot be restored.' -Level Warn }
+
+        # 3. Export (unless skipped), verify, delete - one item at a time
+        if (-not $skipBackup) { New-Item -ItemType Directory -Path $runFolder -Force | Out-Null }
+        Show-CleanProgress $true
+        Set-CleanProgress 0 $Theme.Accent
+        $done = 0; $failed = 0; $n = 0
+        foreach ($p in $plan) {
+            $n++
+            Set-CleanProgress (($n - 1) / $plan.Count)
+            $dest = Join-Path $runFolder ("$(Get-SafeName $p.Name) ($($p.ItemId))")
+            if (-not $skipBackup) { try {
+                Set-CleanStatus "[$n/$($plan.Count)] Exporting $($p.Name)..." $Theme.Accent
+                $free = (Get-PSDrive -Name $runFolder.Substring(0, 1)).Free
+                $needed = [long]($p.ExportSize * 1.1) + 100MB
+                if ($free -lt $needed) { throw "not enough free space for the export ($(Format-Size $needed) needed, $(Format-Size $free) free)" }
+                New-Item -ItemType Directory -Path $dest -Force | Out-Null
+                $null = Export-DeployRContentItem -Id $p.ItemId -DestinationFolder $dest
+                $files = @(Get-ChildItem -LiteralPath $dest -Recurse -File -ErrorAction SilentlyContinue)
+                if ($files.Count -eq 0) { throw 'the export folder is empty' }
+                Write-Log "$($p.Name): exported $($files.Count) file(s), $(Format-Size (($files | Measure-Object Length -Sum).Sum)), to $dest"
+            }
+            catch {
+                $failed++
+                Write-Log "$($p.Name): NOT deleted - export failed: $($_.Exception.Message)" -IsError
+                continue
+            } }
+            try {
+                Set-CleanStatus "[$n/$($plan.Count)] Deleting $($p.Name)..." $Theme.Accent
+                if ($p.Whole) {
+                    $null = Remove-DeployRMetadata -Type ContentItem -Object $p.Item
+                    Write-Log "$($p.Name): content item deleted ($(Format-Size $p.Size))." -Level Success
+                }
+                else {
+                    foreach ($r in $p.Rows) {
+                        $null = Remove-DeployRMetadata -Type ContentItemVersion -Object $r.VersionObject
+                        Write-Log "$($p.Name): version $($r.Version) deleted ($(Format-Size $r.Size))." -Level Success
+                    }
+                }
+                $done++
+                if ($cleanSources) {
+                    foreach ($r in $p.Rows) {
+                        if (-not $r.SourceFolder) { continue }
+                        try {
+                            # Check again right before touching it: the folder must still match exactly
+                            if (-not (Test-FolderMatchesFiles -Folder $r.SourceFolder -Files $r.SourceFiles)) { throw 'its files changed since the check' }
+                            $target = if ($skipBackup) { $null } else { Join-Path $runFolder 'Source folders' }
+                            $moved = Remove-SourceFolder -Path $r.SourceFolder -Roots $script:CleanRoots -BackupFolder $target
+                            if ($moved) { Write-Log "$($p.Name) v$($r.Version): source folder moved to $moved" -Level Success }
+                            else { Write-Log "$($p.Name) v$($r.Version): source folder deleted ($($r.SourceFolder))" -Level Success }
+                        }
+                        catch { Write-Log "$($p.Name) v$($r.Version): source folder left in place ($($r.SourceFolder)): $($_.Exception.Message)" -Level Warn }
+                    }
+                }
+            }
+            catch {
+                $failed++
+                $kept = if ($skipBackup) { '' } else { " The export stays in $dest." }
+                Write-Log "$($p.Name): delete failed: $($_.Exception.Message).$kept" -IsError
+            }
+        }
+        Set-CleanProgress 1 $(if ($failed) { $Theme.Warn } else { $Theme.Ok })
+        $script:CleanPicked.Clear()
+        Invoke-CleanAnalysis
+        $color = if ($failed) { $Theme.Warn } else { $Theme.Ok }
+        $where = if ($skipBackup) { 'No backup was made.' } else { "Exports: $runFolder" }
+        Set-CleanStatus "Finished: $done of $($plan.Count) item(s) cleaned up, $failed failed. $where" $color -Log
+    }
+    catch {
+        Set-CleanStatus "Stopped with an error - check the activity log: $($_.Exception.Message)" $Theme.Err -Log
+    }
+    finally {
+        $script:Busy = $false
+        foreach ($ctl in $controls) { $ctl.Enabled = $true }
+        Update-CleanButtons
+    }
+})
+
+
+# ===========================================================================
+# Tabs: Import | Clean up (in the header, between the title and the passcode)
+# ===========================================================================
+$importControls = @($labelSearch, $textSearch.Tag, $buttonSearch, $labelLang, $buttonLang, $labelArch, $archControl,
+    $resultsBox, $detailsBox, $labelQueue, $queueBox, $labelStatus, $progressBar, $buttonRemove, $buttonRun)
+$script:ImportVisible = @{}
+$script:Tab = 'Import'
+$tabButtons = @()
+$tabX = 456
+foreach ($t in 'Import', 'Clean up') {
+    $tb = New-ThemedButton -Text $t -X $tabX -Y 36 -W 112
+    $tb.Tag.Selected = ($t -eq 'Import')
+    $tb.Add_Click({ Set-Tab $this.Text })
+    $form.Controls.Add($tb)
+    $tb.BringToFront()
+    $tabButtons += $tb
+    $tabX += 120
+}
+
+function Set-Tab {
+    param([string]$Name)
+    if ($script:Busy -or $Name -eq $script:Tab) { return }
+    $script:Tab = $Name
+    foreach ($b in $tabButtons) { $b.Tag.Selected = ($b.Text -eq $Name); $b.Invalidate() }
+    if ($Name -eq 'Import') {
+        $cleanPanel.Visible = $false
+        foreach ($c in $importControls) { $c.Visible = [bool]$script:ImportVisible[$c] }
+    }
+    else {
+        # Remember what was visible (e.g. the import progress bar) so switching back restores it
+        foreach ($c in $importControls) { $script:ImportVisible[$c] = $c.Visible; $c.Visible = $false }
+        $cleanPanel.Visible = $true
+        $cleanPanel.BringToFront()
+        if ($script:Connected) { Invoke-CleanAnalysis }
+        else { Set-CleanStatus 'Enter the DeployR passcode and click Connect to analyse the content.' }
+    }
+}
+
 # ---------------------------------------------------------------------------
 # Startup: restore + validate saved paths, auto-discover DeployR.Utility
 # ---------------------------------------------------------------------------
@@ -2698,6 +3968,10 @@ if (-not $moduleFound) {
 
 $rootStart = if ($settings.SourceRoot) { $settings.SourceRoot } else { $DefaultSourceRoot }
 [void](Update-RootField $rootStart)
+
+$backupStart = if ($settings.BackupFolder) { $settings.BackupFolder } else { $DefaultBackupFolder }
+[void](Set-CleanBackup $backupStart)
+Update-CleanGrid
 
 # Collapse the setup when both paths are valid; otherwise open it so the user can fix them
 Set-SetupMode (-not ($script:ValidModulePath -and $script:ValidRoot))

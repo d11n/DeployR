@@ -4,8 +4,14 @@ All notable changes to **DeployR AppFetchR**.
 
 Versions below 1.0.0 were internal development builds and were not published.
 
+## 2.0.0
+- New **Clean up** tab next to **Import** (tabs in the header). It shows disk usage per content item version and where each version is used (task sequence versions, boot images, step definitions), and flags Unused items, Old versions (keep newest 1/2/3) and Duplicates. DeployR's own content is protected.
+- Safe deletion: tick rows one by one, re-check against DeployR, confirmation, export of each item to a backup folder first (optional **Skip backup**), then removal of the whole item or only the ticked versions.
+- Optional cleanup of the matching source folder under the application source root, only when its files match DeployR exactly (moved into the backup, or deleted permanently when the backup is skipped).
+- New settings: backup folder and number of versions to keep. The subtitle reads "Import and clean up DeployR content".
+
 ## 1.5.0
-- The content version description now ends with `Source: <folder>` (the version folder under the source root), so cleanup tools (such as the upcoming DeployR KeepR) can find and verify the source folder when a version is deleted.
+- The content version description now ends with `Source: <folder>` (the version folder under the source root), so cleanup tools can find and verify the source folder when a version is deleted.
 
 ## 1.4.1
 - Fixed: msi/wix install commands could end in `/norestart /norestart` when the winget Silent switch already contains `/norestart`. It is now added only once.
