@@ -1303,10 +1303,16 @@ function New-SetupBar {
             $caption = 'DEPLOYR.UTILITY'
             $value = if ($ok) { "v$script:ModuleVersion" } else { 'Not set - click to fix' }
         }
-        else {
+        elseif ($s.Tag.Kind -eq 'Root') {
             $ok = [bool]$script:ValidRoot
             $caption = 'SOURCE ROOT'
             $value = if ($ok) { $script:ValidRoot } else { 'Not set - click to fix' }
+        }
+        else {
+            # Backup folder for the Clean up tab (click = folder picker)
+            $ok = [bool]$script:ValidBackup
+            $caption = 'BACKUP FOLDER'
+            $value = if ($ok) { $script:ValidBackup } else { 'Not set - click to choose' }
         }
         $border = if (-not $ok) { $Theme.Err } elseif ($s.Tag.Hover) { $Theme.Muted } else { $Theme.Border }
         Invoke-RoundedFill -G $g -Control $s -Fill $Theme.Panel -Border $border -Radius 8
@@ -1325,12 +1331,13 @@ function New-SetupBar {
     $bar.Add_MouseEnter({ $this.Tag.Hover = $true; $this.Invalidate() })
     $bar.Add_MouseLeave({ $this.Tag.Hover = $false; $this.Invalidate() })
     $bar.Add_Resize({ $this.Invalidate() })
-    $bar.Add_Click({ Set-SetupMode $true })
+    $bar.Add_Click({ if ($this.Tag.Kind -eq 'Backup') { Select-CleanBackup } else { Set-SetupMode $true } })
     $setupStrip.Controls.Add($bar)
     return $bar
 }
-$setupBarModule = New-SetupBar -Kind 'Module' -X 0 -W 300 -Anchor $anchorTL
-$setupBarRoot = New-SetupBar -Kind 'Root' -X 308 -W 616 -Anchor $anchorTLR
+$setupBarModule = New-SetupBar -Kind 'Module' -X 0 -W 210 -Anchor $anchorTL
+$setupBarRoot = New-SetupBar -Kind 'Root' -X 218 -W 370 -Anchor $anchorTLR
+$backupBar = New-SetupBar -Kind 'Backup' -X 596 -W 328 -Anchor $anchorTR
 $form.Controls.Add($setupStrip)
 
 $buttonSetup = New-ThemedButton -Text 'Edit setup' -X 962 -Y 100 -W 110
@@ -3146,7 +3153,7 @@ $cleanPanel.BackColor = $Theme.Bg
 $cleanPanel.Visible = $false
 $form.Controls.Add($cleanPanel)
 
-# Backup folder: a bar like the setup summary; click to choose the folder
+# Backup folder: shown as the third bar of the setup strip; clicking it opens this picker
 function Set-CleanBackup {
     param([string]$Path)
     $r = Test-BackupFolder $Path
@@ -3156,36 +3163,7 @@ function Set-CleanBackup {
     return $r
 }
 $backupTip = New-Object System.Windows.Forms.ToolTip
-$backupBar = New-Object System.Windows.Forms.Panel
-$backupBar.Location = New-Object System.Drawing.Point(28, 0)
-$backupBar.Size = New-Object System.Drawing.Size(560, 34)
-$backupBar.Anchor = $anchorTLR
-$backupBar.BackColor = $Theme.Bg
-$backupBar.Cursor = [System.Windows.Forms.Cursors]::Hand
-$backupBar.Tag = @{ Hover = $false }
-$backupBar.Add_Paint({
-    param($s, $e)
-    $g = $e.Graphics
-    $ok = [bool]$script:ValidBackup
-    $border = if (-not $ok) { $Theme.Err } elseif ($s.Tag.Hover) { $Theme.Muted } else { $Theme.Border }
-    Invoke-RoundedFill -G $g -Control $s -Fill $Theme.Panel -Border $border -Radius 8
-    $b = New-Object System.Drawing.SolidBrush($(if ($ok) { $Theme.Ok } else { $Theme.Err }))
-    $g.FillEllipse($b, [float]14, [float](($s.Height - 8) / 2), [float]8, [float]8); $b.Dispose()
-    $flags = [System.Windows.Forms.TextFormatFlags]'VerticalCenter, SingleLine, PathEllipsis'
-    $caption = 'BACKUP FOLDER'
-    $capW = [System.Windows.Forms.TextRenderer]::MeasureText($caption, $FontLabel).Width
-    [System.Windows.Forms.TextRenderer]::DrawText($g, $caption, $FontLabel,
-        (New-Object System.Drawing.Rectangle(30, 0, $capW, $s.Height)), $Theme.Muted, $flags)
-    $value = if ($ok) { $script:ValidBackup } else { 'Not set - click to choose' }
-    $valX = 30 + $capW + 6
-    [System.Windows.Forms.TextRenderer]::DrawText($g, $value, $FontNormal,
-        (New-Object System.Drawing.Rectangle($valX, 0, [Math]::Max(0, $s.Width - $valX - 12), $s.Height)),
-        $(if ($ok) { $Theme.Text } else { $Theme.Err }), $flags)
-})
-$backupBar.Add_MouseEnter({ $this.Tag.Hover = $true; $this.Invalidate() })
-$backupBar.Add_MouseLeave({ $this.Tag.Hover = $false; $this.Invalidate() })
-$backupBar.Add_Resize({ $this.Invalidate() })
-$backupBar.Add_Click({
+function Select-CleanBackup {
     if ($script:Busy) { return }
     $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
     $dlg.Description = 'Backup folder: every content item is exported here before it is deleted'
@@ -3196,18 +3174,16 @@ $backupBar.Add_Click({
         $r = Set-CleanBackup $dlg.SelectedPath
         if (-not $r.Ok) { [void](Show-AppFetchRDialog -Title 'Backup folder' -Kind Warning -Message $r.Message) }
     }
-})
-$cleanPanel.Controls.Add($backupBar)
+}
 
-# Keep newest N versions
-$labelKeep = New-ThemedLabel -Text 'KEEP NEWEST VERSIONS' -X 700 -Y 0 -W 214 -H 34
-$labelKeep.TextAlign = 'MiddleRight'
+# Keep newest N versions: compact block at the right end of the totals row
+$labelKeep = New-ThemedLabel -Text 'KEEP NEWEST' -X 928 -Y 2 -W 144 -H 18
 $labelKeep.Anchor = $anchorTR
 $cleanPanel.Controls.Add($labelKeep)
 $keepButtons = @()
-$keepX = 924
+$keepX = 928
 foreach ($n in 1, 2, 3) {
-    $kb = New-ThemedButton -Text "$n" -X $keepX -Y 0 -W 44
+    $kb = New-ThemedButton -Text "$n" -X $keepX -Y 26 -W 44 -H 32
     $kb.Anchor = $anchorTR
     $kb.Tag.Selected = ($n -eq $script:KeepVersions)
     $kb.Add_Click({
@@ -3219,7 +3195,7 @@ foreach ($n in 1, 2, 3) {
     })
     $cleanPanel.Controls.Add($kb)
     $keepButtons += $kb
-    $keepX += 52
+    $keepX += 50
 }
 
 # Summary tiles
@@ -3227,7 +3203,7 @@ $script:CleanStats = @{}
 function New-StatTile {
     param([string]$Key, [string]$Caption, [int]$X, [int]$W, [System.Windows.Forms.AnchorStyles]$Anchor)
     $tile = New-Object System.Windows.Forms.Panel
-    $tile.Location = New-Object System.Drawing.Point($X, 46)
+    $tile.Location = New-Object System.Drawing.Point($X, 0)
     $tile.Size = New-Object System.Drawing.Size($W, 58)
     $tile.Anchor = $Anchor
     $tile.BackColor = $Theme.Bg
@@ -3249,12 +3225,12 @@ function New-StatTile {
     $cleanPanel.Controls.Add($tile)
     return $tile
 }
-$tileW = [int]((1044 - 24) / 4)
+$tileW = [int]((892 - 24) / 4)          # 4 tiles between x 28 and 920; KEEP NEWEST sits right of them
 $cleanTiles = @(
     (New-StatTile -Key 'Total' -Caption 'ALL CONTENT' -X 28 -W $tileW -Anchor $anchorTL),
     (New-StatTile -Key 'Yours' -Caption 'YOUR CONTENT' -X (28 + ($tileW + 8)) -W $tileW -Anchor $anchorTL),
     (New-StatTile -Key 'Protected' -Caption 'DEPLOYR (PROTECTED)' -X (28 + 2 * ($tileW + 8)) -W $tileW -Anchor $anchorTL),
-    (New-StatTile -Key 'Findings' -Caption 'COULD BE FREED' -X (28 + 3 * ($tileW + 8)) -W $tileW -Anchor $anchorTLR)
+    (New-StatTile -Key 'Findings' -Caption 'COULD BE FREED' -X (28 + 3 * ($tileW + 8)) -W $tileW -Anchor $anchorTL)
 )
 
 # Filters
@@ -3271,7 +3247,7 @@ $filterDefs = [ordered]@{
 $filterButtons = @()
 $fx = 28
 foreach ($key in $filterDefs.Keys) {
-    $fb = New-ThemedButton -Text $filterDefs[$key] -X $fx -Y 114 -W 128
+    $fb = New-ThemedButton -Text $filterDefs[$key] -X $fx -Y 68 -W 128
     $fb.Tag.FilterKey = $key
     $fb.Tag.Selected = ($key -eq $script:CleanFilter)
     $fb.Add_Click({
@@ -3301,7 +3277,7 @@ foreach ($c in @(@('Name', 36), @('Ver', 7), @('Status', 13), @('Purpose', 14), 
 $gridClean.Columns['Key'].Visible = $false
 $gridClean.Columns['Size'].DefaultCellStyle.Alignment = 'MiddleRight'
 $gridClean.Columns['Size'].HeaderCell.Style.Alignment = 'MiddleRight'
-$cleanPanel.Controls.Add((New-RoundedContainer -Child $gridClean -X 28 -Y 158 -W 700 -H 358 -Anchor $anchorAll))
+$cleanPanel.Controls.Add((New-RoundedContainer -Child $gridClean -X 28 -Y 112 -W 700 -H 412 -Anchor $anchorAll))
 Add-SlimScrollBar $gridClean
 Add-EmptyHint $gridClean 'Enter the DeployR passcode and click Connect to analyse the content'
 
@@ -3321,7 +3297,7 @@ $gridCleanDetails.AlternatingRowsDefaultCellStyle.BackColor = $Theme.Panel
 $cleanDetailsCol = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
 $cleanDetailsCol.Name = 'Line'
 [void]$gridCleanDetails.Columns.Add($cleanDetailsCol)
-$cleanDetailsBox = New-RoundedContainer -Child $gridCleanDetails -X 736 -Y 158 -W 336 -H 358 -Anchor $anchorTRB
+$cleanDetailsBox = New-RoundedContainer -Child $gridCleanDetails -X 736 -Y 112 -W 336 -H 412 -Anchor $anchorTRB
 $cleanDetailsBox.Padding = New-Object System.Windows.Forms.Padding(10, 10, 8, 10)
 $cleanPanel.Controls.Add($cleanDetailsBox)
 Add-SlimScrollBar $gridCleanDetails
