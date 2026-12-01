@@ -3279,7 +3279,7 @@ $summaryBox.Add_Paint({
             }
             $capW = [System.Windows.Forms.TextRenderer]::MeasureText($g, $part[1], $FontLabel, (New-Object System.Drawing.Size(0, 0)), $flags).Width
             [System.Windows.Forms.TextRenderer]::DrawText($g, $part[1], $FontLabel,
-                (New-Object System.Drawing.Rectangle(($x + 14), 0, $capW + 2, $h)), $Theme.Muted, $flags)
+                (New-Object System.Drawing.Rectangle(($x + 14), 0, ($capW + 2), $h)), $Theme.Muted, $flags)
             $valX = $x + 14 + $capW + 8
             $text = if ($stat) { $stat.Text } else { '-' }
             [System.Windows.Forms.TextRenderer]::DrawText($g, $text, $FontButtonPrimary,
