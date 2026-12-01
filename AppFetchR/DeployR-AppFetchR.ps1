@@ -3240,14 +3240,78 @@ $cleanPanel.BackColor = $Theme.Bg
 $cleanPanel.Visible = $false
 $form.Controls.Add($cleanPanel)
 
-# Keep newest N versions: compact block at the right end of the totals row
-$labelKeep = New-ThemedLabel -Text 'KEEP NEWEST' -X 928 -Y 2 -W 144 -H 18
+# Summary: one slim line instead of tiles - "ALL CONTENT 8.00 GB · 23 items   ·   YOUR CONTENT ..."
+$script:CleanStats = @{}
+$summaryLine = New-Object System.Windows.Forms.Panel
+$summaryLine.Location = New-Object System.Drawing.Point(28, 0)
+$summaryLine.Size = New-Object System.Drawing.Size(1044, 26)
+$summaryLine.Anchor = $anchorTLR
+$summaryLine.BackColor = $Theme.Bg
+$summaryLine.Add_Paint({
+    param($s, $e)
+    $g = $e.Graphics
+    $g.Clear($Theme.Bg)
+    $flags = [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, NoPadding'
+    $x = 0
+    $first = $true
+    foreach ($part in @(@('Total', 'ALL CONTENT'), @('Yours', 'YOUR CONTENT'), @('Protected', 'DEPLOYR (PROTECTED)'), @('Findings', 'COULD BE FREED'))) {
+        $stat = $script:CleanStats[$part[0]]
+        if (-not $stat) { continue }
+        if (-not $first) {
+            $sep = [string][char]0x00B7
+            [System.Windows.Forms.TextRenderer]::DrawText($g, $sep, $FontNormal, (New-Object System.Drawing.Point(($x + 12), 3)), $Theme.Border, $flags)
+            $x += 34
+        }
+        $first = $false
+        $cap = $part[1]
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $cap, $FontLabel, (New-Object System.Drawing.Point($x, 4)), $Theme.Muted, $flags)
+        $x += [System.Windows.Forms.TextRenderer]::MeasureText($g, $cap, $FontLabel, (New-Object System.Drawing.Size(0, 0)), $flags).Width + 8
+        $color = if ($stat.Color) { $stat.Color } else { $Theme.Text }
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $stat.Text, $FontButtonPrimary, (New-Object System.Drawing.Point($x, 3)), $color, $flags)
+        $x += [System.Windows.Forms.TextRenderer]::MeasureText($g, $stat.Text, $FontButtonPrimary, (New-Object System.Drawing.Size(0, 0)), $flags).Width
+    }
+    if ($first) {
+        [System.Windows.Forms.TextRenderer]::DrawText($g, 'Connect to see how much space your content uses.', $FontNormal, (New-Object System.Drawing.Point(0, 3)), $Theme.Muted, $flags)
+    }
+})
+$summaryLine.Add_Resize({ $this.Invalidate() })
+$cleanPanel.Controls.Add($summaryLine)
+
+# Filters (row 2, left)
+$script:CleanFilter = 'Findings'
+$filterDefs = [ordered]@{
+    'Findings'  = 'Findings'
+    'All'       = 'All'
+    'Unused'    = 'Unused'
+    'Duplicate' = 'Duplicates'
+    'In use'    = 'In use'
+    'Protected' = 'Protected'
+}
+$filterButtons = @()
+$fx = 28
+foreach ($key in $filterDefs.Keys) {
+    $fb = New-ThemedButton -Text $filterDefs[$key] -X $fx -Y 36 -W 120
+    $fb.Tag.FilterKey = $key
+    $fb.Tag.Selected = ($key -eq $script:CleanFilter)
+    $fb.Add_Click({
+        $script:CleanFilter = $this.Tag.FilterKey
+        foreach ($b in $filterButtons) { $b.Tag.Selected = ($b.Tag.FilterKey -eq $script:CleanFilter); $b.Invalidate() }
+        Update-CleanGrid
+    })
+    $cleanPanel.Controls.Add($fb)
+    $filterButtons += $fb
+    $fx += 120 + 8
+}
+
+# Keep newest N versions (row 2, right end): small label + 1 / 2 / 3
+$labelKeep = New-ThemedLabel -Text 'KEEP NEWEST' -X 800 -Y 36 -W 136 -H 34
+$labelKeep.TextAlign = 'MiddleRight'
 $labelKeep.Anchor = $anchorTR
 $cleanPanel.Controls.Add($labelKeep)
 $keepButtons = @()
-$keepX = 928
+$keepX = 944
 foreach ($n in 1, 2, 3) {
-    $kb = New-ThemedButton -Text "$n" -X $keepX -Y 26 -W 44 -H 32
+    $kb = New-ThemedButton -Text "$n" -X $keepX -Y 36 -W 40
     $kb.Anchor = $anchorTR
     $kb.Tag.Selected = ($n -eq $script:KeepVersions)
     $kb.Add_Click({
@@ -3259,69 +3323,7 @@ foreach ($n in 1, 2, 3) {
     })
     $cleanPanel.Controls.Add($kb)
     $keepButtons += $kb
-    $keepX += 50
-}
-
-# Summary tiles
-$script:CleanStats = @{}
-function New-StatTile {
-    param([string]$Key, [string]$Caption, [int]$X, [int]$W, [System.Windows.Forms.AnchorStyles]$Anchor)
-    $tile = New-Object System.Windows.Forms.Panel
-    $tile.Location = New-Object System.Drawing.Point($X, 0)
-    $tile.Size = New-Object System.Drawing.Size($W, 58)
-    $tile.Anchor = $Anchor
-    $tile.BackColor = $Theme.Bg
-    $tile.Tag = @{ Key = $Key; Caption = $Caption }
-    $tile.Add_Paint({
-        param($s, $e)
-        $g = $e.Graphics
-        Invoke-RoundedFill -G $g -Control $s -Fill $Theme.Panel -Border $Theme.Border -Radius 8
-        $flags = [System.Windows.Forms.TextFormatFlags]'Left, Top, SingleLine, EndEllipsis'
-        [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Caption, $FontLabel,
-            (New-Object System.Drawing.Rectangle(14, 8, ($s.Width - 28), 18)), $Theme.Muted, $flags)
-        $stat = $script:CleanStats[$s.Tag.Key]
-        $text = if ($stat) { $stat.Text } else { '-' }
-        $color = if ($stat -and $stat.Color) { $stat.Color } else { $Theme.Text }
-        [System.Windows.Forms.TextRenderer]::DrawText($g, $text, $FontSection,
-            (New-Object System.Drawing.Rectangle(14, 28, ($s.Width - 28), 24)), $color, $flags)
-    })
-    $tile.Add_Resize({ $this.Invalidate() })
-    $cleanPanel.Controls.Add($tile)
-    return $tile
-}
-$tileW = [int]((892 - 24) / 4)          # 4 tiles between x 28 and 920; KEEP NEWEST sits right of them
-$cleanTiles = @(
-    (New-StatTile -Key 'Total' -Caption 'ALL CONTENT' -X 28 -W $tileW -Anchor $anchorTL),
-    (New-StatTile -Key 'Yours' -Caption 'YOUR CONTENT' -X (28 + ($tileW + 8)) -W $tileW -Anchor $anchorTL),
-    (New-StatTile -Key 'Protected' -Caption 'DEPLOYR (PROTECTED)' -X (28 + 2 * ($tileW + 8)) -W $tileW -Anchor $anchorTL),
-    (New-StatTile -Key 'Findings' -Caption 'COULD BE FREED' -X (28 + 3 * ($tileW + 8)) -W $tileW -Anchor $anchorTL)
-)
-
-# Filters
-$script:CleanFilter = 'Findings'
-$filterDefs = [ordered]@{
-    'Findings'    = 'Findings'
-    'All'         = 'All'
-    'Unused'      = 'Unused'
-    'Old version' = 'Old versions'
-    'Duplicate'   = 'Duplicates'
-    'In use'      = 'In use'
-    'Protected'   = 'Protected'
-}
-$filterButtons = @()
-$fx = 28
-foreach ($key in $filterDefs.Keys) {
-    $fb = New-ThemedButton -Text $filterDefs[$key] -X $fx -Y 68 -W 128
-    $fb.Tag.FilterKey = $key
-    $fb.Tag.Selected = ($key -eq $script:CleanFilter)
-    $fb.Add_Click({
-        $script:CleanFilter = $this.Tag.FilterKey
-        foreach ($b in $filterButtons) { $b.Tag.Selected = ($b.Tag.FilterKey -eq $script:CleanFilter); $b.Invalidate() }
-        Update-CleanGrid
-    })
-    $cleanPanel.Controls.Add($fb)
-    $filterButtons += $fb
-    $fx += 128 + 8
+    $keepX += 44
 }
 
 # --- Content grid (left) ---
@@ -3341,7 +3343,7 @@ foreach ($c in @(@('Name', 36), @('Ver', 7), @('Status', 13), @('Purpose', 14), 
 $gridClean.Columns['Key'].Visible = $false
 $gridClean.Columns['Size'].DefaultCellStyle.Alignment = 'MiddleRight'
 $gridClean.Columns['Size'].HeaderCell.Style.Alignment = 'MiddleRight'
-$cleanPanel.Controls.Add((New-RoundedContainer -Child $gridClean -X 28 -Y 112 -W 700 -H 412 -Anchor $anchorAll))
+$cleanPanel.Controls.Add((New-RoundedContainer -Child $gridClean -X 28 -Y 82 -W 700 -H 442 -Anchor $anchorAll))
 Add-SlimScrollBar $gridClean
 Add-EmptyHint $gridClean 'Enter the DeployR passcode and click Connect to analyse the content'
 
@@ -3361,7 +3363,7 @@ $gridCleanDetails.AlternatingRowsDefaultCellStyle.BackColor = $Theme.Panel
 $cleanDetailsCol = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
 $cleanDetailsCol.Name = 'Line'
 [void]$gridCleanDetails.Columns.Add($cleanDetailsCol)
-$cleanDetailsBox = New-RoundedContainer -Child $gridCleanDetails -X 736 -Y 112 -W 336 -H 412 -Anchor $anchorTRB
+$cleanDetailsBox = New-RoundedContainer -Child $gridCleanDetails -X 736 -Y 82 -W 336 -H 442 -Anchor $anchorTRB
 $cleanDetailsBox.Padding = New-Object System.Windows.Forms.Padding(10, 10, 8, 10)
 $cleanPanel.Controls.Add($cleanDetailsBox)
 Add-SlimScrollBar $gridCleanDetails
@@ -3580,14 +3582,14 @@ function Update-CleanSummary {
         $find = @($rows | Where-Object Deletable)
         $findSize = ($find | Measure-Object Size -Sum).Sum
         $script:CleanStats = @{
-            Total     = @{ Text = "$(Format-Size $all)  -  $($script:CleanAnalysis.ItemCount) items" }
+            Total     = @{ Text = "$(Format-Size $all) ($($script:CleanAnalysis.ItemCount) items)" }
             Yours     = @{ Text = Format-Size ($all - $prot) }
             Protected = @{ Text = Format-Size $prot; Color = $Theme.Muted }
-            Findings  = @{ Text = $(if ($find.Count) { "$(Format-Size $findSize)  -  $($find.Count) version(s)" } else { 'Nothing to clean' })
+            Findings  = @{ Text = $(if ($find.Count) { "$(Format-Size $findSize) ($($find.Count) version(s))" } else { 'nothing' })
                            Color = $(if ($find.Count) { $Theme.Warn } else { $Theme.Ok }) }
         }
     }
-    foreach ($t in $cleanTiles) { $t.Invalidate() }
+    $summaryLine.Invalidate()
     # Filter buttons show their counts
     foreach ($b in $filterButtons) {
         $key = $b.Tag.FilterKey

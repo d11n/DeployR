@@ -33,7 +33,7 @@
 - Progress bar, activity log and per-app status.
 
 ### Clean up (new in 2.0)
-- **Disk usage:** size per content item version, with totals for all content, your content, DeployR's own content, and what could be freed.
+- **Disk usage:** size per content item version, and a summary line with all content, your content, DeployR's own content, and what could be freed.
 - **Where is it used?** Every version is checked against task sequence versions (any status), boot images (certificate, drivers, StifleR client, WinRE, extra files) and step definitions. The details panel lists them.
 - **Findings**
   | Finding | Meaning |
