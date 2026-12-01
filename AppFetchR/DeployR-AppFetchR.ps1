@@ -1714,14 +1714,19 @@ $script:SetupExpanded = $true
 function Set-SetupMode {
     param([bool]$Expanded)
     $script:SetupExpanded = $Expanded
-    foreach ($ctl in $setupExpandedControls) { $ctl.Visible = $Expanded }
+    # The backup folder (bar + setup row) belongs to the Clean up tab only
+    $withBackup = ($script:Tab -eq 'Clean up')
+    $backupRow = @($labelBackup, $textBackup.Tag, $buttonBackupBrowse, $labelBackupStatus)
+    foreach ($ctl in $setupExpandedControls) { $ctl.Visible = $Expanded -and ($withBackup -or $ctl -notin $backupRow) }
+    $backupBar.Visible = $withBackup
+    $setupBarRoot.Width = if ($withBackup) { $backupBar.Left - 8 - 218 } else { $setupStrip.Width - 218 }   # fills up to the backup bar, or the whole strip
     $setupStrip.Visible = -not $Expanded
     $buttonSetup.Text = if ($Expanded) { 'Done' } else { 'Edit setup' }
     # Expanded: Done sits below the source-root Browse button (10 px gap, no overlap);
     # collapsed: Edit setup sits next to the summary strip
-    $buttonSetup.Top = if ($Expanded) { 290 } else { 100 }
+    $buttonSetup.Top = if (-not $Expanded) { 100 } elseif ($withBackup) { 290 } else { 228 }
     # Search row (incl. architecture) and results move down when expanded; results bottom stays fixed
-    $offset = if ($Expanded) { 190 } else { 0 }
+    $offset = if (-not $Expanded) { 0 } elseif ($withBackup) { 190 } else { 128 }
     $labelSearch.Top = 146 + $offset
     $labelArch.Top = 146 + $offset
     $textSearch.Tag.Top = 168 + $offset
@@ -2915,9 +2920,7 @@ function Test-BackupFolder {
         try { [System.IO.File]::WriteAllText($probe, 'test'); Remove-Item -LiteralPath $probe -Force }
         catch { return & $fail "No write permission in this folder: $($_.Exception.Message)" }
     }
-    $free = Get-FreeSpace $full
-    $freeText = if ($null -ne $free) { "$(Format-Size $free) free" } else { 'free space unknown' }
-    $msg = if ($exists) { "Writable  -  $freeText" } else { "Does not exist yet - will be created before the first delete  -  $freeText" }
+    $msg = if ($exists) { 'Writable' } else { 'Does not exist yet - will be created before the first delete' }
     return @{ Ok = $true; Path = $full; Exists = $exists; Message = $msg }
 }
 
@@ -3965,6 +3968,7 @@ function Set-Tab {
     if ($script:Busy -or $Name -eq $script:Tab) { return }
     $script:Tab = $Name
     foreach ($b in $tabButtons) { $b.Tag.Selected = ($b.Text -eq $Name); $b.Invalidate() }
+    Set-SetupMode $script:SetupExpanded      # backup bar / row only on Clean up
     if ($Name -eq 'Import') {
         $cleanPanel.Visible = $false
         foreach ($c in $importControls) { $c.Visible = [bool]$script:ImportVisible[$c] }
