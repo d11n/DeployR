@@ -1331,7 +1331,10 @@ function New-SetupBar {
     $bar.Add_MouseEnter({ $this.Tag.Hover = $true; $this.Invalidate() })
     $bar.Add_MouseLeave({ $this.Tag.Hover = $false; $this.Invalidate() })
     $bar.Add_Resize({ $this.Invalidate() })
-    $bar.Add_Click({ if ($this.Tag.Kind -eq 'Backup') { Select-CleanBackup } else { Set-SetupMode $true } })
+    $bar.Add_Click({
+        Set-SetupMode $true
+        switch ($this.Tag.Kind) { 'Module' { $textModule.Focus() } 'Root' { $textRoot.Focus() } default { $textBackup.Focus() } }
+    })
     $setupStrip.Controls.Add($bar)
     return $bar
 }
@@ -1344,33 +1347,32 @@ $buttonSetup = New-ThemedButton -Text 'Edit setup' -X 962 -Y 100 -W 110
 $buttonSetup.Anchor = $anchorTR
 $form.Controls.Add($buttonSetup)
 
-# Expanded setup fields
-$labelModule = New-ThemedLabel -Text 'DEPLOYR.UTILITY MODULE' -X 28 -Y 100 -W 500
-$form.Controls.Add($labelModule)
-$textModule = New-ThemedTextBox -X 28 -Y 122 -W 924 -Anchor $anchorTLR
-$textModule.PlaceholderText = 'Folder of DeployR.Utility (or its parent, or the .psd1 file)'
-$buttonModuleBrowse = New-ThemedButton -Text 'Browse' -X 962 -Y 122 -W 110
-$buttonModuleBrowse.Anchor = $anchorTR
-$form.Controls.Add($buttonModuleBrowse)
-$labelModuleStatus = New-ThemedLabel -Text '' -X 30 -Y 158 -W 1040 -H 18 -Font $FontSmall
-$labelModuleStatus.Anchor = $anchorTLR
-$labelModuleStatus.AutoEllipsis = $true
-$form.Controls.Add($labelModuleStatus)
-
-$labelRoot = New-ThemedLabel -Text 'APPLICATION SOURCE ROOT' -X 28 -Y 180 -W 500
-$form.Controls.Add($labelRoot)
-$textRoot = New-ThemedTextBox -X 28 -Y 202 -W 924 -Anchor $anchorTLR
-$textRoot.PlaceholderText = 'e.g. D:\DeployR Source Files\Applications'
-$buttonBrowse = New-ThemedButton -Text 'Browse' -X 962 -Y 202 -W 110
-$buttonBrowse.Anchor = $anchorTR
-$form.Controls.Add($buttonBrowse)
-$labelRootStatus = New-ThemedLabel -Text '' -X 30 -Y 242 -W 914 -H 18 -Font $FontSmall
-$labelRootStatus.Anchor = $anchorTLR
-$labelRootStatus.AutoEllipsis = $true
-$form.Controls.Add($labelRootStatus)
+# Expanded setup fields: three compact rows (label + status on one line, field + Browse below)
+function New-SetupRow {
+    param([string]$Label, [int]$Y, [string]$Placeholder)
+    $lbl = New-ThemedLabel -Text $Label -X 28 -Y $Y -W 220
+    $form.Controls.Add($lbl)
+    $status = New-ThemedLabel -Text '' -X 250 -Y ($Y + 1) -W 822 -H 18 -Font $FontSmall
+    $status.Anchor = $anchorTLR
+    $status.AutoEllipsis = $true
+    $form.Controls.Add($status)
+    $box = New-ThemedTextBox -X 28 -Y ($Y + 20) -W 924 -Anchor $anchorTLR
+    $box.PlaceholderText = $Placeholder
+    $browse = New-ThemedButton -Text 'Browse' -X 962 -Y ($Y + 20) -W 110
+    $browse.Anchor = $anchorTR
+    $form.Controls.Add($browse)
+    return @{ Label = $lbl; Status = $status; Box = $box; Browse = $browse }
+}
+$rowModule = New-SetupRow -Label 'DEPLOYR.UTILITY MODULE' -Y 100 -Placeholder 'Folder of DeployR.Utility (or its parent, or the .psd1 file)'
+$rowRoot = New-SetupRow -Label 'APPLICATION SOURCE ROOT' -Y 162 -Placeholder 'e.g. D:\DeployR Source Files\Applications or \\server\share\Applications'
+$rowBackup = New-SetupRow -Label 'BACKUP FOLDER (CLEAN UP)' -Y 224 -Placeholder 'e.g. D:\DeployR Backup\AppFetchR or \\server\share\DeployR Backup'
+$labelModule = $rowModule.Label; $labelModuleStatus = $rowModule.Status; $textModule = $rowModule.Box; $buttonModuleBrowse = $rowModule.Browse
+$labelRoot = $rowRoot.Label; $labelRootStatus = $rowRoot.Status; $textRoot = $rowRoot.Box; $buttonBrowse = $rowRoot.Browse
+$labelBackup = $rowBackup.Label; $labelBackupStatus = $rowBackup.Status; $textBackup = $rowBackup.Box; $buttonBackupBrowse = $rowBackup.Browse
 
 $setupExpandedControls = @($labelModule, $textModule.Tag, $buttonModuleBrowse, $labelModuleStatus,
-    $labelRoot, $textRoot.Tag, $buttonBrowse, $labelRootStatus)
+    $labelRoot, $textRoot.Tag, $buttonBrowse, $labelRootStatus,
+    $labelBackup, $textBackup.Tag, $buttonBackupBrowse, $labelBackupStatus)
 
 # --- Search ---
 $labelSearch = New-ThemedLabel -Text 'SEARCH WINGET' -X 28 -Y 146 -W 460
@@ -1687,6 +1689,22 @@ function Update-RootField {
     }
     Set-FieldState -Box $textRoot -StatusLabel $labelRootStatus -Ok $r.Ok -Message $msg -Info:($r.Ok -and -not $r.Exists)
     Update-TargetColumn
+    # The backup folder must stay outside the source root: check it again when the root changes
+    if ($textBackup.Text) { [void](Update-BackupField $textBackup.Text) }
+    $setupStrip.Invalidate($true)
+    return $r
+}
+
+function Update-BackupField {
+    param([string]$Path)
+    $r = Test-BackupFolder $Path
+    if ($r.Ok) {
+        $textBackup.Text = $r.Path
+        $script:ValidBackup = $r.Path
+        Save-Settings
+    }
+    else { $script:ValidBackup = $null }
+    Set-FieldState -Box $textBackup -StatusLabel $labelBackupStatus -Ok $r.Ok -Message $r.Message -Info:($r.Ok -and -not $r.Exists)
     $setupStrip.Invalidate($true)
     return $r
 }
@@ -1701,10 +1719,9 @@ function Set-SetupMode {
     $buttonSetup.Text = if ($Expanded) { 'Done' } else { 'Edit setup' }
     # Expanded: Done sits below the source-root Browse button (10 px gap, no overlap);
     # collapsed: Edit setup sits next to the summary strip
-    $buttonSetup.Top = if ($Expanded) { 246 } else { 100 }
-    $labelRootStatus.Width = $form.ClientSize.Width - 186
+    $buttonSetup.Top = if ($Expanded) { 290 } else { 100 }
     # Search row (incl. architecture) and results move down when expanded; results bottom stays fixed
-    $offset = if ($Expanded) { 144 } else { 0 }
+    $offset = if ($Expanded) { 190 } else { 0 }
     $labelSearch.Top = 146 + $offset
     $labelArch.Top = 146 + $offset
     $textSearch.Tag.Top = 168 + $offset
@@ -2048,6 +2065,17 @@ $buttonBrowse.Add_Click({
 })
 $textRoot.Add_Leave({ if ((Get-CleanPath $textRoot.Text) -ne $script:ValidRoot) { [void](Update-RootField $textRoot.Text) } })
 $textRoot.Add_KeyDown({ if ($_.KeyCode -eq 'Enter') { $_.SuppressKeyPress = $true; [void](Update-RootField $textRoot.Text) } })
+
+$buttonBackupBrowse.Add_Click({
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = 'Backup folder: every content item is exported here before Clean up deletes it'
+    $dlg.UseDescriptionForTitle = $true
+    $start = Get-CleanPath $textBackup.Text
+    if ($start -and (Test-Path -LiteralPath $start -PathType Container)) { $dlg.SelectedPath = $start }
+    if ($dlg.ShowDialog() -eq 'OK') { [void](Update-BackupField $dlg.SelectedPath) }
+})
+$textBackup.Add_Leave({ if ((Get-CleanPath $textBackup.Text) -ne $script:ValidBackup) { [void](Update-BackupField $textBackup.Text) } })
+$textBackup.Add_KeyDown({ if ($_.KeyCode -eq 'Enter') { $_.SuppressKeyPress = $true; [void](Update-BackupField $textBackup.Text) } })
 
 # --- Search runs in a background thread so the window stays responsive (spinner in the results) ---
 $script:SearchJob = $null
@@ -2575,6 +2603,7 @@ $buttonSetup.Add_Click({
     if (-not $script:SetupExpanded) { Set-SetupMode $true; $textModule.Focus(); return }
     $okModule = Update-ModuleField $textModule.Text
     $okRoot = (Update-RootField $textRoot.Text).Ok
+    [void](Update-BackupField $textBackup.Text)      # only needed for Clean up, so it doesn't block "Done"
     if ($okModule -and $okRoot) { Set-SetupMode $false }
 })
 
@@ -2817,24 +2846,79 @@ function Get-SafeName {
     return $n
 }
 
+if (-not ('AppFetchRDisk' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class AppFetchRDisk {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetDiskFreeSpaceEx(string lpDirectoryName, out ulong lpFreeBytesAvailable,
+        out ulong lpTotalNumberOfBytes, out ulong lpTotalNumberOfFreeBytes);
+}
+'@
+}
+
+function Get-FreeSpace {
+    <# Free bytes available at Path (drive letter or \\server\share), from its nearest existing folder. $null if unknown. #>
+    param([string]$Path)
+    $probe = $Path
+    while ($probe -and -not (Test-Path -LiteralPath $probe -PathType Container)) { $probe = Split-Path $probe -Parent }
+    if (-not $probe) { return $null }
+    $free = [uint64]0; $total = [uint64]0; $totalFree = [uint64]0
+    try {
+        if ([AppFetchRDisk]::GetDiskFreeSpaceEx($probe.TrimEnd('\') + '\', [ref]$free, [ref]$total, [ref]$totalFree)) { return [long]$free }
+    }
+    catch {}
+    return $null
+}
+
 function Test-BackupFolder {
-    <# Backup folder for the exports made before each delete. Returns @{ Ok; Path; Exists; Message } #>
+    <#
+      Backup folder for the exports made before each delete (drive letter or \\server\share).
+      Returns @{ Ok; Path; Exists; Message }
+    #>
     param([string]$InputPath)
     $p = Get-CleanPath $InputPath
-    if (-not $p) { return @{ Ok = $false; Message = 'Choose a folder for the exports made before each delete, e.g. D:\DeployR Backup\AppFetchR.' } }
-    if ($p -notmatch '^[A-Za-z]:\\') { return @{ Ok = $false; Message = 'Use a local folder with a drive letter, e.g. D:\DeployR Backup\AppFetchR.' } }
-    if (-not (Test-Path -LiteralPath $p.Substring(0, 3))) { return @{ Ok = $false; Message = "Drive $($p.Substring(0, 2)) not found." } }
-    if ($p -match '(?i)^[A-Z]:\\(Windows|Program Files|Program Files \(x86\)|ProgramData\\2Pint Software)(\\|$)') {
-        return @{ Ok = $false; Message = 'Choose a folder outside Windows, Program Files and the DeployR data folder.' }
+    $fail = { param($m) return @{ Ok = $false; Message = $m } }
+    $example = 'e.g. D:\DeployR Backup\AppFetchR or \\server\share\DeployR Backup'
+    if (-not $p) { return & $fail "Enter a folder for the exports made before each delete, $example." }
+    $isDrive = $p -match '^[A-Za-z]:\\'
+    $isUnc = $p -match '^\\\\[^\\]+\\[^\\]+'
+    if (-not ($isDrive -or $isUnc)) { return & $fail "Use a full path, $example." }
+    if ($p.Substring(2) -match '[<>:"|?*]') { return & $fail 'Path contains a character Windows does not allow in folder names: < > : " | ? *' }
+    try { $full = [System.IO.Path]::GetFullPath($p).TrimEnd('\') } catch { return & $fail "Not a valid path: $($_.Exception.Message)" }
+    $root = [System.IO.Path]::GetPathRoot($full)
+    if ($full -eq $root.TrimEnd('\')) {
+        return & $fail "Don't use the root of a drive or share. Use a subfolder, e.g. $($root.TrimEnd('\'))\DeployR Backup\AppFetchR"
     }
-    if ($p.Length -le 3) { return @{ Ok = $false; Message = 'Use a subfolder, not the root of the drive.' } }
-    $exists = Test-Path -LiteralPath $p -PathType Container
-    if (-not $exists -and (Test-Path -LiteralPath $p)) { return @{ Ok = $false; Message = 'That path is a file, not a folder.' } }
-    $free = $null
-    try { $free = (Get-PSDrive -Name $p.Substring(0, 1) -ErrorAction Stop).Free } catch {}
-    $freeText = if ($free) { "  -  $(Format-Size $free) free on $($p.Substring(0, 2))" } else { '' }
-    $msg = if ($exists) { "Backup folder OK$freeText" } else { "Will be created before the first delete$freeText" }
-    return @{ Ok = $true; Path = $p; Exists = $exists; Message = $msg }
+    if (-not (Test-Path -LiteralPath $root)) { return & $fail "Drive or share '$root' is not available on this machine." }
+    foreach ($protected in @($env:windir, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData)) {
+        if (-not $protected) { continue }
+        $prot = $protected.TrimEnd('\')
+        if ($full -eq $prot -or $full.StartsWith("$prot\", [System.StringComparison]::OrdinalIgnoreCase)) {
+            return & $fail "That is inside a system folder ($prot). Use a dedicated folder instead."
+        }
+    }
+    if ($script:ValidRoot) {
+        # Source folders are searched in the source root, so backups must not live there (and vice versa)
+        $src = $script:ValidRoot.TrimEnd('\')
+        if ($full -eq $src -or $full.StartsWith("$src\", [System.StringComparison]::OrdinalIgnoreCase) -or
+            $src.StartsWith("$full\", [System.StringComparison]::OrdinalIgnoreCase)) {
+            return & $fail 'Keep the backup folder separate from the application source root (not inside it, not around it).'
+        }
+    }
+    if (Test-Path -LiteralPath $full -PathType Leaf) { return & $fail 'That is a file, not a folder.' }
+    $exists = Test-Path -LiteralPath $full -PathType Container
+    if ($exists) {
+        $probe = Join-Path $full ('.appfetchr-write-test-' + [guid]::NewGuid().ToString('N'))
+        try { [System.IO.File]::WriteAllText($probe, 'test'); Remove-Item -LiteralPath $probe -Force }
+        catch { return & $fail "No write permission in this folder: $($_.Exception.Message)" }
+    }
+    $free = Get-FreeSpace $full
+    $freeText = if ($null -ne $free) { "$(Format-Size $free) free" } else { 'free space unknown' }
+    $msg = if ($exists) { "Writable  -  $freeText" } else { "Does not exist yet - will be created before the first delete  -  $freeText" }
+    return @{ Ok = $true; Path = $full; Exists = $exists; Message = $msg }
 }
 
 # ===========================================================================
@@ -3152,29 +3236,6 @@ $cleanPanel.Anchor = $anchorTLR
 $cleanPanel.BackColor = $Theme.Bg
 $cleanPanel.Visible = $false
 $form.Controls.Add($cleanPanel)
-
-# Backup folder: shown as the third bar of the setup strip; clicking it opens this picker
-function Set-CleanBackup {
-    param([string]$Path)
-    $r = Test-BackupFolder $Path
-    if ($r.Ok) { $script:ValidBackup = $r.Path; Save-Settings }
-    $backupTip.SetToolTip($backupBar, $r.Message)
-    $backupBar.Invalidate()
-    return $r
-}
-$backupTip = New-Object System.Windows.Forms.ToolTip
-function Select-CleanBackup {
-    if ($script:Busy) { return }
-    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dlg.Description = 'Backup folder: every content item is exported here before it is deleted'
-    $dlg.UseDescriptionForTitle = $true
-    $start = if ($script:ValidBackup -and (Test-Path -LiteralPath $script:ValidBackup -PathType Container)) { $script:ValidBackup } else { $null }
-    if ($start) { $dlg.SelectedPath = $start }
-    if ($dlg.ShowDialog() -eq 'OK') {
-        $r = Set-CleanBackup $dlg.SelectedPath
-        if (-not $r.Ok) { [void](Show-AppFetchRDialog -Title 'Backup folder' -Kind Warning -Message $r.Message) }
-    }
-}
 
 # Keep newest N versions: compact block at the right end of the totals row
 $labelKeep = New-ThemedLabel -Text 'KEEP NEWEST' -X 928 -Y 2 -W 144 -H 18
@@ -3688,10 +3749,11 @@ $gridClean.Add_KeyDown({
 # --- Delete: re-check, confirm, export each item, then delete ---
 $buttonDelete.Add_Click({
     if ($script:Busy -or $script:CleanPicked.Count -eq 0) { return }
-    $backup = Test-BackupFolder $script:ValidBackup
+    $backup = Update-BackupField $textBackup.Text
     if (-not $backup.Ok) {
-        [void](Show-AppFetchRDialog -Title 'Backup folder' -Kind Warning -Message "Every item is exported before it is deleted (unless you skip the backup), so choose a backup folder first: click the BACKUP FOLDER bar.`r`n`r`n$($backup.Message)")
-        return
+        Set-SetupMode $true
+        [void](Show-AppFetchRDialog -Title 'Backup folder' -Kind Warning -Message "Every item is exported before it is deleted (unless you skip the backup), so set a valid backup folder first.`r`n`r`n$($backup.Message)")
+        $textBackup.Focus(); return
     }
     if (-not $script:Connected -and -not (Connect-AppFetchR)) { return }
     # Source folders are only ever looked for inside the application source root
@@ -3813,9 +3875,9 @@ $buttonDelete.Add_Click({
             $dest = Join-Path $runFolder ("$(Get-SafeName $p.Name) ($($p.ItemId))")
             if (-not $skipBackup) { try {
                 Set-CleanStatus "[$n/$($plan.Count)] Exporting $($p.Name)..." $Theme.Accent
-                $free = (Get-PSDrive -Name $runFolder.Substring(0, 1)).Free
+                $free = Get-FreeSpace $runFolder
                 $needed = [long]($p.ExportSize * 1.1) + 100MB
-                if ($free -lt $needed) { throw "not enough free space for the export ($(Format-Size $needed) needed, $(Format-Size $free) free)" }
+                if ($null -ne $free -and $free -lt $needed) { throw "not enough free space for the export ($(Format-Size $needed) needed, $(Format-Size $free) free)" }
                 New-Item -ItemType Directory -Path $dest -Force | Out-Null
                 $null = Export-DeployRContentItem -Id $p.ItemId -DestinationFolder $dest
                 $files = @(Get-ChildItem -LiteralPath $dest -Recurse -File -ErrorAction SilentlyContinue)
@@ -3946,7 +4008,7 @@ $rootStart = if ($settings.SourceRoot) { $settings.SourceRoot } else { $DefaultS
 [void](Update-RootField $rootStart)
 
 $backupStart = if ($settings.BackupFolder) { $settings.BackupFolder } else { $DefaultBackupFolder }
-[void](Set-CleanBackup $backupStart)
+[void](Update-BackupField $backupStart)
 Update-CleanGrid
 
 # Collapse the setup when both paths are valid; otherwise open it so the user can fix them

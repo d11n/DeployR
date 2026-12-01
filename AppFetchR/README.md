@@ -62,7 +62,7 @@
 - PowerShell modules **Microsoft.WinGet.Client** and **powershell-yaml**; the tool offers to install them for the current user
 - Internet access to winget sources and vendor download sites
 - The DeployR passcode (set on the DeployR server under *Configure DeployR > Security Settings*)
-- For Clean up: a backup folder with enough free space for the exports (default `D:\DeployR Backup\AppFetchR`)
+- For Clean up: a backup folder with enough free space for the exports (default `D:\DeployR Backup\AppFetchR`). Set it in **Edit setup**; a local folder or a share (`\\server\share\...`) works, but it must be outside the application source root.
 
 ## Recommended setup
 > [!TIP]
