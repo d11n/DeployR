@@ -9,7 +9,7 @@ Versions below 1.0.0 were internal development builds and were not published.
 - Safe deletion: tick rows one by one, re-check against DeployR, confirmation, export of each item to a backup folder first (optional **Skip backup**), then removal of the whole item or only the ticked versions.
 - Delete log: `AppFetchR-DeleteLog.csv` in the backup folder records every export, delete and source-folder action, including skipped backups and failures.
 - `backup.json` next to each export lists the deleted versions.
-- New **Restore** tab: lists the exported versions that are not in DeployR and restores the ticked ones. A deleted item comes back with its original ID and version numbers; a version of an item that still exists is added as a new version. Nothing is overwritten.
+- New **Restore** tab: lists the exported versions that are not in DeployR and restores the ticked ones. A deleted item comes back with its original ID and version numbers; a version of an item that still exists is added as a new version. Nothing is overwritten. Source folders moved during the delete are put back automatically when their original place is free.
 - New export folder names no longer contain `[ ] * ?` (DeployR's import cmdlets treat them as wildcards). Older exports with such names are handled during the restore.
 - Fixed: **Refresh** on the Clean up tab did nothing.
 - Optional cleanup of the matching source folder under the application source root, only when its files match DeployR exactly (moved into the backup, or deleted permanently when the backup is skipped).

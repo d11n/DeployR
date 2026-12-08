@@ -3854,6 +3854,65 @@ function Read-JsonFile {
     try { return (Get-Content -LiteralPath $Path -Raw -Encoding utf8 | ConvertFrom-Json) } catch { return $null }
 }
 
+function Add-ManifestSourceFolder {
+    # backup.json gets SourceFolders: where a source folder came from and where the delete moved it
+    param([string]$Folder, [string]$Version, [string]$Original, [string]$Moved)
+    $path = Join-Path $Folder 'backup.json'
+    $m = Read-JsonFile $path
+    if (-not $m) { return }
+    $list = @($m.SourceFolders | Where-Object { $_ })
+    $list += [pscustomobject][ordered]@{ Version = [string]$Version; Original = $Original; Moved = $Moved }
+    $m | Add-Member -NotePropertyName SourceFolders -NotePropertyValue @($list) -Force
+    $m | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $path -Encoding utf8
+}
+
+function Get-SourceMoves {
+    <# Source folders the delete moved for one exported version: from backup.json, else from the delete log (same run). #>
+    param($Manifest, [object[]]$LogRows, [string]$RunFolder, [string]$ItemId, [string]$Version)
+    $moves = @($Manifest.SourceFolders | Where-Object { $_ -and [string]$_.Version -eq $Version } |
+        ForEach-Object { [pscustomobject]@{ Original = [string]$_.Original; Moved = [string]$_.Moved } })
+    if ($moves.Count) { return $moves }
+    $prefix = $RunFolder.TrimEnd('\') + '\'
+    return @($LogRows | Where-Object {
+            $_.Action -eq 'Source folder moved' -and $_.ItemId -eq $ItemId -and [string]$_.Version -eq $Version -and
+            ([string]$_.Backup).StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)
+        } | ForEach-Object { [pscustomobject]@{ Original = [string]$_.SourceFolder; Moved = [string]$_.Backup } })
+}
+
+function Restore-SourceFolder {
+    <#
+      Puts a moved source folder back where it came from. Only inside the current application source root,
+      and only when nothing exists at that path now (never overwrites). Returns a short result text.
+    #>
+    param([string]$Original, [string]$Moved)
+    if (-not (Test-Path -LiteralPath $Moved)) { throw "not in the backup any more ($Moved)" }
+    if (-not $script:ValidRoot -or -not (Test-UnderRoot -Path $Original -Roots @($script:ValidRoot))) {
+        throw "its original place is not inside the current source root - left in the backup ($Moved)"
+    }
+    if (Test-Path -LiteralPath $Original) { throw "a folder already exists at $Original - left in the backup" }
+    $parent = Split-Path $Original -Parent
+    New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    if ([System.IO.Path]::GetPathRoot($Moved) -eq [System.IO.Path]::GetPathRoot($Original)) {
+        Move-Item -LiteralPath $Moved -Destination $Original
+    }
+    else {
+        # Different drives: copy, verify, then remove the copy in the backup
+        Copy-Item -LiteralPath $Moved -Destination $Original -Recurse
+        $src = @(Get-ChildItem -LiteralPath $Moved -Recurse -File -Force)
+        $dst = @(Get-ChildItem -LiteralPath $Original -Recurse -File -Force)
+        if ($src.Count -ne $dst.Count -or ($src | Measure-Object Length -Sum).Sum -ne ($dst | Measure-Object Length -Sum).Sum) {
+            Remove-Item -LiteralPath $Original -Recurse -Force -ErrorAction SilentlyContinue
+            throw 'the copy does not match - left in the backup'
+        }
+        Remove-Item -LiteralPath $Moved -Recurse -Force
+    }
+    # The run's "Source folders" folder goes when it is empty
+    $holder = Split-Path $Moved -Parent
+    if ((Split-Path $holder -Leaf) -eq 'Source folders' -and -not (Get-ChildItem -LiteralPath $holder -Force | Select-Object -First 1)) {
+        Remove-Item -LiteralPath $holder -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Get-RunFolderDate {
     # Run folder name -> date, or $null if it isn't a run folder. Current: dd.MM.yyyy-HH.mm.ss; earlier: yyyyMMdd-HHmmss
     param([string]$Name)
@@ -3879,6 +3938,9 @@ function Get-BackupCatalog {
 
     $live = @{}
     foreach ($ci in @(Get-DeployRContentItem)) { $live[([string]$ci.id).ToLowerInvariant()] = $ci }
+    $logRows = @()
+    $logPath = Join-Path $Root 'AppFetchR-DeleteLog.csv'
+    if (Test-Path -LiteralPath $logPath) { try { $logRows = @(Import-Csv -LiteralPath $logPath -Encoding utf8) } catch { } }
 
     $seen = @{}
     # Newest run first, by the date in the name (dd.MM.yyyy does not sort by name)
@@ -3941,6 +4003,7 @@ function Get-BackupCatalog {
                     Description   = [string]$v.description
                     Command       = [string]$v.installationCommandLine
                     VersionObject = $v
+                    SourceMoves   = @(Get-SourceMoves -Manifest $manifest -LogRows $logRows -RunFolder $run.FullName -ItemId $id -Version $no)
                 })
             }
         }
@@ -4026,7 +4089,12 @@ function Show-BackupDetails {
     if ($r.Command) { $lines.Add(@{ Text = "Command:  $($r.Command)" }) }
     $lines.Add(@{ Text = "Folder:  $($r.ContentFolder)"; Color = $Theme.Muted })
     $lines.Add(@{ Text = '' })
-    $lines.Add(@{ Text = 'Source folders are not restored. If one was moved during the delete, it is in the run''s "Source folders" folder.'; Color = $Theme.Muted })
+    if ($r.SourceMoves.Count) {
+        foreach ($m in $r.SourceMoves) {
+            $lines.Add(@{ Text = "Source folder:  put back to $($m.Original) (if that place is free)" })
+        }
+    }
+    else { $lines.Add(@{ Text = 'Source folder:  none was moved during the delete, so there is nothing to put back.'; Color = $Theme.Muted }) }
     Set-CleanDetails $lines.ToArray()
 }
 
@@ -4194,6 +4262,22 @@ function Restore-BackupVersion {
     return $newNo
 }
 
+function Invoke-SourceFolderRestore {
+    # Runs after a version is back in DeployR; a problem here is a warning, the restore itself stays OK
+    param($Row)
+    foreach ($m in @($Row.SourceMoves)) {
+        try {
+            Restore-SourceFolder -Original $m.Original -Moved $m.Moved
+            Write-Log "$($Row.Name) v$($Row.Version): source folder put back to $($m.Original)" -Level Success
+            Write-DeleteLog -Action 'Source folder restored' -Name $Row.Name -ItemId $Row.ItemId -Version $Row.Version -SourceFolder $m.Original -Backup $m.Moved
+        }
+        catch {
+            Write-Log "$($Row.Name) v$($Row.Version): source folder not put back: $($_.Exception.Message)" -Level Warn
+            Write-DeleteLog -Action 'Source folder restored' -Name $Row.Name -ItemId $Row.ItemId -Version $Row.Version -SourceFolder $m.Original -Backup $m.Moved -Result "Skipped: $($_.Exception.Message)"
+        }
+    }
+}
+
 function Invoke-BackupRestore {
     if ($script:Busy -or $script:BackupPicked.Count -eq 0) { return }
     $backup = Update-BackupField $textBackup.Text
@@ -4232,7 +4316,7 @@ function Invoke-BackupRestore {
         ($lines -join "`r`n") + "`r`n`r`nUpload: $(Format-Size $total).`r`n`r`n" +
         "Nothing in DeployR is overwritten or deleted. Items that are gone come back with their original ID and version numbers. " +
         "Versions of items that still exist are added as new versions with the next free number.`r`n" +
-        "Source folders are not restored.")
+        "Source folders that the delete moved into the backup are put back to their original place, if nothing is there now.")
     if ($answer -ne 'Yes') { Set-CleanStatus 'Cancelled. Nothing was restored.' $Theme.Muted; return }
 
     $script:Busy = $true
@@ -4262,6 +4346,7 @@ function Invoke-BackupRestore {
                     foreach ($r in $rows) {
                         Write-Log "$($r.Name): v$($r.Version) restored (original ID $($r.ItemId))." -Level Success
                         Write-DeleteLog -Action 'Restore item' -Name $r.Name -ItemId $r.ItemId -Version $r.Version -Size $r.Size -Backup $r.ItemFolder -Result 'OK'
+                        Invoke-SourceFolderRestore -Row $r
                         $ok++
                     }
                 }
@@ -4280,6 +4365,7 @@ function Invoke-BackupRestore {
                         catch { Write-Log "$($r.Name): restored, but restored.json could not be written, so it may be offered again: $($_.Exception.Message)" -Level Warn }
                         Write-Log "$($r.Name): v$($r.Version) restored as v$newNo." -Level Success
                         Write-DeleteLog -Action 'Restore version' -Name $r.Name -ItemId $r.ItemId -Version $r.Version -Size $r.Size -Backup $r.ItemFolder -Result "OK, restored as v$newNo"
+                        Invoke-SourceFolderRestore -Row $r
                         $ok++
                     }
                     catch {
@@ -4490,6 +4576,8 @@ $buttonDelete.Add_Click({
                             if ($moved) {
                                 Write-Log "$($p.Name) v$($r.Version): source folder moved to $moved" -Level Success
                                 Write-DeleteLog -Action 'Source folder moved' -Name $p.Name -ItemId $p.ItemId -Version $r.Version -SourceFolder $r.SourceFolder -Backup $moved
+                                try { Add-ManifestSourceFolder -Folder $dest -Version $r.Version -Original $r.SourceFolder -Moved $moved }
+                                catch { Write-Log "$($p.Name) v$($r.Version): could not note the moved source folder in backup.json (the delete log has it): $($_.Exception.Message)" -Level Warn }
                             }
                             else {
                                 Write-Log "$($p.Name) v$($r.Version): source folder deleted ($($r.SourceFolder))" -Level Success
