@@ -4536,6 +4536,7 @@ foreach ($t in 'Import', 'Clean up', 'Restore') {
 function Set-Tab {
     param([string]$Name)
     if ($script:Busy -or $Name -eq $script:Tab) { return }
+    $fromImport = ($script:Tab -eq 'Import')
     $script:Tab = $Name
     foreach ($b in $tabButtons) { $b.Tag.Selected = ($b.Text -eq $Name); $b.Invalidate() }
     Set-SetupMode $script:SetupExpanded      # backup bar / row only on Clean up and Restore
@@ -4545,7 +4546,8 @@ function Set-Tab {
     }
     else {
         # Remember what was visible (e.g. the import progress bar) so switching back restores it
-        foreach ($c in $importControls) { $script:ImportVisible[$c] = $c.Visible; $c.Visible = $false }
+        # Only when leaving Import: from Clean up to Restore they are already hidden, and saving that would blank Import
+        if ($fromImport) { foreach ($c in $importControls) { $script:ImportVisible[$c] = $c.Visible; $c.Visible = $false } }
         # Clean up and Restore share one panel: the mode decides what the grid, details and buttons show
         Set-CleanMode $(if ($Name -eq 'Restore') { 'Backups' } else { 'Content' })
         $cleanPanel.Visible = $true
