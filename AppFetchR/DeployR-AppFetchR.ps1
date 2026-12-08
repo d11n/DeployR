@@ -3854,9 +3854,21 @@ function Read-JsonFile {
     try { return (Get-Content -LiteralPath $Path -Raw -Encoding utf8 | ConvertFrom-Json) } catch { return $null }
 }
 
+function Get-RunFolderDate {
+    # Run folder name -> date, or $null if it isn't a run folder. Current: dd.MM.yyyy-HH.mm.ss; earlier: yyyyMMdd-HHmmss
+    param([string]$Name)
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    foreach ($fmt in 'dd.MM.yyyy-HH.mm.ss', 'yyyyMMdd-HHmmss') {
+        $d = [datetime]::MinValue
+        if ([datetime]::TryParseExact($Name, $fmt, $inv, [System.Globalization.DateTimeStyles]::None, [ref]$d)) { return $d }
+    }
+    return $null
+}
+
 function Get-BackupCatalog {
     <#
-      Reads every AppFetchR export under <backup folder>\<yyyyMMdd-HHmmss>\<name> (<id>)\ and compares it with DeployR.
+      Reads every AppFetchR export under <backup folder>\<dd.MM.yyyy-HH.mm.ss>\<name> (<id>)\ and compares it with DeployR.
+      Run folders from earlier test builds (yyyyMMdd-HHmmss) are read too.
       Export layout (Export-DeployRContentItem): <id>.json + <id>\<versionNo>\<files>.
       Returns only versions that are NOT in DeployR now. A version exported in several runs is listed once (newest run).
     #>
@@ -3869,8 +3881,11 @@ function Get-BackupCatalog {
     foreach ($ci in @(Get-DeployRContentItem)) { $live[([string]$ci.id).ToLowerInvariant()] = $ci }
 
     $seen = @{}
-    $runs = @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '^\d{8}-\d{6}$' } | Sort-Object Name -Descending)
+    # Newest run first, by the date in the name (dd.MM.yyyy does not sort by name)
+    $runs = @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            $when = Get-RunFolderDate $_.Name
+            if ($when) { $_ | Add-Member -NotePropertyName RunDate -NotePropertyValue $when -PassThru -Force }
+        } | Sort-Object RunDate -Descending)
     $stats.Runs = $runs.Count
     foreach ($run in $runs) {
         $itemDirs = @(Get-ChildItem -LiteralPath $run.FullName -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'Source folders' })
@@ -3888,7 +3903,7 @@ function Get-BackupCatalog {
             $liveItem = $live[$id.ToLowerInvariant()]
             $liveVersions = @{}
             if ($liveItem) { foreach ($v in @($liveItem.versions)) { $liveVersions[[string]$v.versionNo] = $true } }
-            $exportedAt = try { if ($manifest.ExportedAt) { [datetime]$manifest.ExportedAt } else { [datetime]::ParseExact($run.Name, 'yyyyMMdd-HHmmss', $null) } } catch { $null }
+            $exportedAt = try { if ($manifest.ExportedAt) { [datetime]$manifest.ExportedAt } else { $run.RunDate } } catch { $run.RunDate }
             $deletedList = $null
             if ($manifest) { $deletedList = @($manifest.DeletedVersions | ForEach-Object { [string]$_.Version }) }
 
@@ -4395,7 +4410,7 @@ $buttonDelete.Add_Click({
             }
         }
         if ($plan.Count -gt 10) { $listLines.Add("  ...and $($plan.Count - 10) more (see the grid)") }
-        $runFolder = Join-Path $backup.Path (Get-Date -Format 'yyyyMMdd-HHmmss')
+        $runFolder = Join-Path $backup.Path ((Get-Date).ToString('dd.MM.yyyy-HH.mm.ss', [System.Globalization.CultureInfo]::InvariantCulture))
         $checks = @(@{ Text = 'Skip backup - delete without exporting first'; CheckedYesText = 'Delete without backup' })
         $sourceNote = ''
         if ($sourceCount) {
