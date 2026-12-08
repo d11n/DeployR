@@ -4423,7 +4423,7 @@ $buttonDelete.Add_Click({
             "Total: $(Format-Size $total).`r`n" +
             "Each item is exported to $runFolder first. If its export fails, it is not deleted.`r`n" +
             $sourceNote +
-            "`r`nDeleting cannot be undone in DeployR. To bring an item back, import its export with Import-DeployRContentItem.")
+            "`r`nDeleting cannot be undone in DeployR. Exported items can be brought back on the Restore tab; with Skip backup they can't.")
         $skipBackup = [bool]$script:DialogChecks[0]
         $cleanSources = ($sourceCount -gt 0) -and [bool]$script:DialogChecks[1]
         if ($answer -ne 'Yes') { Set-CleanStatus 'Cancelled. Nothing was deleted.' $Theme.Muted -Log; return }
