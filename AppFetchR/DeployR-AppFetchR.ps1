@@ -48,6 +48,13 @@
         or deleted permanently when the backup is skipped.
       - "Unused" means not referenced in DeployR's configuration. Content chosen at runtime
         (e.g. apps added to a list variable by a script) can't be seen.
+      - Every export, delete and restore is logged to <backup folder>\AppFetchR-DeleteLog.csv.
+
+    Restore tab (2.0)
+      - Lists exported versions that are not in DeployR. A deleted item is imported again with
+        Import-DeployRContentItem (original ID and version numbers); a version of an item that
+        still exists is added as a new version (next free number). -Force is never used, so
+        nothing in DeployR is overwritten.
 
 .EXAMPLE
     PS> Unblock-File .\DeployR-AppFetchR.ps1
@@ -1192,8 +1199,8 @@ $accentBar.BackColor = $Theme.Accent
 $accentBar.Location = New-Object System.Drawing.Point(28, 22)
 $accentBar.Size = New-Object System.Drawing.Size(4, 52)
 $form.Controls.Add($accentBar)
-$form.Controls.Add((New-ThemedLabel -Text $AppTitle -X 42 -Y 16 -W 404 -H 36 -Font $FontTitle -Color $Theme.Text))
-$form.Controls.Add((New-ThemedLabel -Text $AppSubtitle -X 44 -Y 52 -W 404 -H 22 -Font $FontNormal -Color $Theme.Muted))
+$form.Controls.Add((New-ThemedLabel -Text $AppTitle -X 42 -Y 16 -W 330 -H 36 -Font $FontTitle -Color $Theme.Text))
+$form.Controls.Add((New-ThemedLabel -Text $AppSubtitle -X 44 -Y 52 -W 330 -H 22 -Font $FontNormal -Color $Theme.Muted))
 
 # --- Header right: passcode (+ show/hide, Connect) ---
 $labelPass = New-ThemedLabel -Text 'DEPLOYR PASSCODE' -X 702 -Y 14 -W 250
@@ -1714,8 +1721,8 @@ $script:SetupExpanded = $true
 function Set-SetupMode {
     param([bool]$Expanded)
     $script:SetupExpanded = $Expanded
-    # The backup folder (bar + setup row) belongs to the Clean up tab only
-    $withBackup = ($script:Tab -eq 'Clean up')
+    # The backup folder (bar + setup row) belongs to the Clean up and Restore tabs only
+    $withBackup = ($script:Tab -ne 'Import')
     $backupRow = @($labelBackup, $textBackup.Tag, $buttonBackupBrowse, $labelBackupStatus)
     foreach ($ctl in $setupExpandedControls) { $ctl.Visible = $Expanded -and ($withBackup -or $ctl -notin $backupRow) }
     $backupBar.Visible = $withBackup
@@ -2592,11 +2599,11 @@ function Show-LanguagePicker {
 $buttonLang.Add_Click({ Show-LanguagePicker })
 
 # Connect / passcode
-$buttonConnect.Add_Click({ if (-not $script:Busy -and (Connect-AppFetchR) -and $script:Tab -eq 'Clean up') { Invoke-CleanRefresh } })
+$buttonConnect.Add_Click({ if (-not $script:Busy -and (Connect-AppFetchR) -and $script:Tab -ne 'Import') { Invoke-CleanRefresh } })
 $textPass.Add_KeyDown({
     if ($_.KeyCode -eq 'Enter') {
         $_.SuppressKeyPress = $true
-        if (-not $script:Busy -and (Connect-AppFetchR) -and $script:Tab -eq 'Clean up') { Invoke-CleanRefresh }
+        if (-not $script:Busy -and (Connect-AppFetchR) -and $script:Tab -ne 'Import') { Invoke-CleanRefresh }
     }
 })
 $textPass.Add_TextChanged({
@@ -3514,14 +3521,10 @@ $gridClean.Add_CellMouseLeave({
 })
 
 # --- Action bar (bottom): status + progress left, buttons right ---
-$labelCleanStatus = New-ThemedLabel -Text 'Enter the DeployR passcode and click Connect to analyse the content.' -X 28 -Y 534 -W 542 -H 34 -Font $FontNormal -Color $Theme.Muted
+$labelCleanStatus = New-ThemedLabel -Text 'Enter the DeployR passcode and click Connect to analyse the content.' -X 28 -Y 534 -W 700 -H 34 -Font $FontNormal -Color $Theme.Muted
 $labelCleanStatus.TextAlign = 'MiddleLeft'
 $labelCleanStatus.Anchor = $anchorBLR
 $labelCleanStatus.AutoEllipsis = $true
-$buttonBackups = New-ThemedButton -Text 'Backups' -X 586 -Y 534 -W 150
-$buttonBackups.Anchor = $anchorBR
-$cleanPanel.Controls.Add($buttonBackups)
-$statusTip.SetToolTip($buttonBackups, 'Show what can be restored from the backup folder (click again to go back)')
 $buttonRefresh = New-ThemedButton -Text 'Refresh' -X 744 -Y 534 -W 150
 $buttonRefresh.Anchor = $anchorBR
 $buttonRefresh.Enabled = $false
@@ -3610,7 +3613,7 @@ function Set-CleanStatus {
 
 function Show-CleanProgress {
     param([bool]$Visible)
-    $right = $buttonBackups.Left - 16
+    $right = $buttonRefresh.Left - 16
     if ($Visible) {
         $labelCleanStatus.Anchor = [System.Windows.Forms.AnchorStyles]'Bottom, Left'
         $labelCleanStatus.Width = 344
@@ -3685,8 +3688,7 @@ function Update-CleanSummary {
 }
 
 function Update-CleanButtons {
-    if ($script:Busy) { $buttonDelete.Enabled = $false; $buttonRefresh.Enabled = $false; $buttonBackups.Enabled = $false; return }
-    $buttonBackups.Enabled = $true
+    if ($script:Busy) { $buttonDelete.Enabled = $false; $buttonRefresh.Enabled = $false; return }
     $set = $script:CleanPicked
     if ($script:CleanMode -eq 'Backups') { $set = $script:BackupPicked }
     $n = $set.Count
@@ -4063,8 +4065,6 @@ function Set-CleanMode {
     if ($script:Busy -or $Mode -eq $script:CleanMode) { return }
     $script:CleanMode = $Mode
     $backups = ($Mode -eq 'Backups')
-    $buttonBackups.Tag.Selected = $backups
-    $buttonBackups.Invalidate()
     foreach ($c in @($filterButtons + $keepButtons + @($labelKeep))) { $c.Visible = -not $backups }
     $labelBackupsInfo.Visible = $backups
     $buttonDelete.Tag.Danger = -not $backups
@@ -4072,10 +4072,8 @@ function Set-CleanMode {
     $buttonDelete.Invalidate()
     $script:CleanStats = @{}
     $gridClean.Rows.Clear()
+    $labelBackupsInfo.Text = "BACKUPS IN   $($textBackup.Text)     -     only versions that are not in DeployR are listed"
     Update-CleanGrid
-    if ($script:Connected) { Invoke-CleanRefresh }
-    elseif ($backups) { Invoke-BackupScan }
-    else { Set-CleanStatus 'Enter the DeployR passcode and click Connect to analyse the content.' }
 }
 
 function Add-RestoreRecord {
@@ -4223,7 +4221,7 @@ function Invoke-BackupRestore {
     if ($answer -ne 'Yes') { Set-CleanStatus 'Cancelled. Nothing was restored.' $Theme.Muted; return }
 
     $script:Busy = $true
-    $controls = @($buttonConnect, $buttonSetup, $buttonRefresh, $buttonDelete, $buttonBackups, $backupBar) + $tabButtons
+    $controls = @($buttonConnect, $buttonSetup, $buttonRefresh, $buttonDelete, $backupBar) + $tabButtons
     foreach ($ctl in $controls) { $ctl.Enabled = $false }
     $script:DeleteLogPath = $null
     try {
@@ -4294,7 +4292,6 @@ function Invoke-BackupRestore {
     }
 }
 
-$buttonBackups.Add_Click({ if ($script:CleanMode -eq 'Backups') { Set-CleanMode 'Content' } else { Set-CleanMode 'Backups' } })
 $buttonRefresh.Add_Click({ if (-not $script:Busy) { Invoke-CleanRefresh } })
 
 
@@ -4313,7 +4310,7 @@ $buttonDelete.Add_Click({
     $script:CleanRoots = @(if ($script:ValidRoot) { $script:ValidRoot })
 
     $script:Busy = $true
-    $controls = @($buttonConnect, $buttonSetup, $buttonRefresh, $buttonDelete, $buttonBackups, $backupBar) + $keepButtons + $filterButtons + $tabButtons
+    $controls = @($buttonConnect, $buttonSetup, $buttonRefresh, $buttonDelete, $backupBar) + $keepButtons + $filterButtons + $tabButtons
     foreach ($ctl in $controls) { $ctl.Enabled = $false }
     try {
         # 1. Validate: read DeployR again and keep only ticks that still qualify
@@ -4518,22 +4515,22 @@ $buttonDelete.Add_Click({
 
 
 # ===========================================================================
-# Tabs: Import | Clean up (in the header, between the title and the passcode)
+# Tabs: Import | Clean up | Restore (in the header, between the title and the passcode)
 # ===========================================================================
 $importControls = @($labelSearch, $textSearch.Tag, $buttonSearch, $labelLang, $buttonLang, $labelArch, $archControl,
     $resultsBox, $detailsBox, $labelQueue, $queueBox, $labelStatus, $progressBar, $buttonRemove, $buttonRun)
 $script:ImportVisible = @{}
 $script:Tab = 'Import'
 $tabButtons = @()
-$tabX = 456
-foreach ($t in 'Import', 'Clean up') {
-    $tb = New-ThemedButton -Text $t -X $tabX -Y 36 -W 112
+$tabX = 384
+foreach ($t in 'Import', 'Clean up', 'Restore') {
+    $tb = New-ThemedButton -Text $t -X $tabX -Y 36 -W 96
     $tb.Tag.Selected = ($t -eq 'Import')
     $tb.Add_Click({ Set-Tab $this.Text })
     $form.Controls.Add($tb)
     $tb.BringToFront()
     $tabButtons += $tb
-    $tabX += 120
+    $tabX += 104
 }
 
 function Set-Tab {
@@ -4541,7 +4538,7 @@ function Set-Tab {
     if ($script:Busy -or $Name -eq $script:Tab) { return }
     $script:Tab = $Name
     foreach ($b in $tabButtons) { $b.Tag.Selected = ($b.Text -eq $Name); $b.Invalidate() }
-    Set-SetupMode $script:SetupExpanded      # backup bar / row only on Clean up
+    Set-SetupMode $script:SetupExpanded      # backup bar / row only on Clean up and Restore
     if ($Name -eq 'Import') {
         $cleanPanel.Visible = $false
         foreach ($c in $importControls) { $c.Visible = [bool]$script:ImportVisible[$c] }
@@ -4549,9 +4546,12 @@ function Set-Tab {
     else {
         # Remember what was visible (e.g. the import progress bar) so switching back restores it
         foreach ($c in $importControls) { $script:ImportVisible[$c] = $c.Visible; $c.Visible = $false }
+        # Clean up and Restore share one panel: the mode decides what the grid, details and buttons show
+        Set-CleanMode $(if ($Name -eq 'Restore') { 'Backups' } else { 'Content' })
         $cleanPanel.Visible = $true
         $cleanPanel.BringToFront()
         if ($script:Connected) { Invoke-CleanRefresh }
+        elseif ($Name -eq 'Restore') { Set-CleanStatus 'Enter the DeployR passcode and click Connect to list what can be restored.' }
         else { Set-CleanStatus 'Enter the DeployR passcode and click Connect to analyse the content.' }
     }
 }
