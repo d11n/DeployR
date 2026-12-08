@@ -48,8 +48,9 @@
   1. Tick rows one by one (click the box, double-click a row or press Space). There is no "select all".
   2. **Delete N selected** reads DeployR again and re-checks every tick. Rows that are now in use, protected or gone are unticked.
   3. A confirmation lists what will be deleted, the total size and the source folder of each version.
-  4. Each item is **exported first** (`Export-DeployRContentItem`) to `<backup folder>\<date-time>\`. If there isn't enough free space, or the export fails or is empty, that item is **not** deleted. Tick **Skip backup** to delete without the export (off by default, not remembered).
-  5. If every version of an item is ticked, the whole content item is removed; otherwise only the ticked versions.
+  4. Each item is **exported first** (`Export-DeployRContentItem`) to `<backup folder>\<date-time>\`. If there isn't enough free space, or the export fails or is empty, that item is **not** deleted. Tick **Skip backup** to delete without the export (off by default, not remembered). Each export also gets a `backup.json` that records which versions were deleted from it.
+  5. Every export, delete and source-folder action is written to `<backup folder>\AppFetchR-DeleteLog.csv` (time, user, computer, item, ID, version, size, backup path or `Skipped`, result). The log is written also when the backup is skipped.
+  6. If every version of an item is ticked, the whole content item is removed; otherwise only the ticked versions.
 - **Source folders** (tick **Also clean up N matching source folder(s)**, off by default): a folder inside the application source root is cleaned up only if it holds **exactly** the files DeployR has for that version (relative paths and sizes) and it's the only match. Imports from 1.5.0 on record the folder in the version description; older ones are found by searching the source root. The folder is moved into the backup run folder, or deleted permanently if you also skipped the backup.
 
 > [!CAUTION]

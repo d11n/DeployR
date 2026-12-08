@@ -3536,6 +3536,46 @@ $progressClean.Add_Resize({ $this.Invalidate() })
 $cleanPanel.Controls.Add($progressClean)
 $cleanPanel.Controls.Add($labelCleanStatus)
 
+function Write-DeleteLog {
+    # One CSV row per action in <backup folder>\AppFetchR-DeleteLog.csv. Never stops the run.
+    param([string]$Action, [string]$Name, [string]$ItemId, [string]$Version = '', $Size = $null,
+          [string]$Backup = '', [string]$Result = 'OK', [string]$SourceFolder = '')
+    if (-not $script:DeleteLogPath) { return }
+    try {
+        [pscustomobject][ordered]@{
+            Time         = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+            User         = "$env:USERDOMAIN\$env:USERNAME"
+            Computer     = $env:COMPUTERNAME
+            Action       = $Action
+            Name         = $Name
+            ItemId       = $ItemId
+            Version      = $Version
+            SizeBytes    = $(if ($null -ne $Size) { [long]$Size } else { '' })
+            Backup       = $Backup
+            SourceFolder = $SourceFolder
+            Result       = $Result
+            Tool         = "AppFetchR $AppVersion"
+        } | Export-Csv -LiteralPath $script:DeleteLogPath -Append -NoTypeInformation -Encoding utf8
+    }
+    catch { Write-Log "Could not write to the delete log ($($script:DeleteLogPath)): $($_.Exception.Message)" -Level Warn }
+}
+
+function Write-BackupManifest {
+    # backup.json next to each export: what was deleted from it, so a restore knows what to bring back
+    param([string]$Folder, $Plan)
+    $manifest = [ordered]@{
+        Tool            = "AppFetchR $AppVersion"
+        ExportedAt      = (Get-Date).ToString('o')
+        Computer        = $env:COMPUTERNAME
+        User            = "$env:USERDOMAIN\$env:USERNAME"
+        ItemId          = $Plan.ItemId
+        Name            = $Plan.Name
+        WholeItem       = [bool]$Plan.Whole
+        DeletedVersions = @($Plan.Rows | ForEach-Object { [ordered]@{ Version = $_.Version; SizeBytes = [long]$_.Size; Description = $_.Description } })
+    }
+    $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $Folder 'backup.json') -Encoding utf8
+}
+
 function Set-CleanStatus {
     param([string]$Text, $Color = $Theme.Muted, [switch]$Log)
     $labelCleanStatus.Text = $Text
@@ -3888,6 +3928,13 @@ $buttonDelete.Add_Click({
         $cleanSources = ($sourceCount -gt 0) -and [bool]$script:DialogChecks[1]
         if ($answer -ne 'Yes') { Set-CleanStatus 'Cancelled. Nothing was deleted.' $Theme.Muted -Log; return }
         if ($skipBackup) { Write-Log 'Backup skipped at your request: items are deleted without an export and cannot be restored.' -Level Warn }
+        # The delete log lives in the backup folder - also when the backup itself is skipped
+        $script:DeleteLogPath = $null
+        try {
+            New-Item -ItemType Directory -Path $backup.Path -Force | Out-Null
+            $script:DeleteLogPath = Join-Path $backup.Path 'AppFetchR-DeleteLog.csv'
+        }
+        catch { Write-Log "Delete log not available - the backup folder could not be created: $($_.Exception.Message)" -Level Warn }
 
         # 3. Export (unless skipped), verify, delete - one item at a time
         if (-not $skipBackup) { New-Item -ItemType Directory -Path $runFolder -Force | Out-Null }
@@ -3907,23 +3954,28 @@ $buttonDelete.Add_Click({
                 $null = Export-DeployRContentItem -Id $p.ItemId -DestinationFolder $dest
                 $files = @(Get-ChildItem -LiteralPath $dest -Recurse -File -ErrorAction SilentlyContinue)
                 if ($files.Count -eq 0) { throw 'the export folder is empty' }
+                Write-BackupManifest -Folder $dest -Plan $p
                 Write-Log "$($p.Name): exported $($files.Count) file(s), $(Format-Size (($files | Measure-Object Length -Sum).Sum)), to $dest"
             }
             catch {
                 $failed++
                 Write-Log "$($p.Name): NOT deleted - export failed: $($_.Exception.Message)" -IsError
+                Write-DeleteLog -Action 'Export' -Name $p.Name -ItemId $p.ItemId -Size $p.Size -Backup $dest -Result "Failed, not deleted: $($_.Exception.Message)"
                 continue
             } }
+            $backupText = if ($skipBackup) { 'Skipped' } else { $dest }
             try {
                 Set-CleanStatus "[$n/$($plan.Count)] Deleting $($p.Name)..." $Theme.Accent
                 if ($p.Whole) {
                     $null = Remove-DeployRMetadata -Type ContentItem -Object $p.Item
                     Write-Log "$($p.Name): content item deleted ($(Format-Size $p.Size))." -Level Success
+                    Write-DeleteLog -Action 'Delete item' -Name $p.Name -ItemId $p.ItemId -Version (($p.Rows | ForEach-Object { $_.Version }) -join ', ') -Size $p.Size -Backup $backupText
                 }
                 else {
                     foreach ($r in $p.Rows) {
                         $null = Remove-DeployRMetadata -Type ContentItemVersion -Object $r.VersionObject
                         Write-Log "$($p.Name): version $($r.Version) deleted ($(Format-Size $r.Size))." -Level Success
+                        Write-DeleteLog -Action 'Delete version' -Name $p.Name -ItemId $p.ItemId -Version $r.Version -Size $r.Size -Backup $backupText
                     }
                 }
                 $done++
@@ -3935,10 +3987,19 @@ $buttonDelete.Add_Click({
                             if (-not (Test-FolderMatchesFiles -Folder $r.SourceFolder -Files $r.SourceFiles)) { throw 'its files changed since the check' }
                             $target = if ($skipBackup) { $null } else { Join-Path $runFolder 'Source folders' }
                             $moved = Remove-SourceFolder -Path $r.SourceFolder -Roots $script:CleanRoots -BackupFolder $target
-                            if ($moved) { Write-Log "$($p.Name) v$($r.Version): source folder moved to $moved" -Level Success }
-                            else { Write-Log "$($p.Name) v$($r.Version): source folder deleted ($($r.SourceFolder))" -Level Success }
+                            if ($moved) {
+                                Write-Log "$($p.Name) v$($r.Version): source folder moved to $moved" -Level Success
+                                Write-DeleteLog -Action 'Source folder moved' -Name $p.Name -ItemId $p.ItemId -Version $r.Version -SourceFolder $r.SourceFolder -Backup $moved
+                            }
+                            else {
+                                Write-Log "$($p.Name) v$($r.Version): source folder deleted ($($r.SourceFolder))" -Level Success
+                                Write-DeleteLog -Action 'Source folder deleted' -Name $p.Name -ItemId $p.ItemId -Version $r.Version -SourceFolder $r.SourceFolder -Backup 'Skipped'
+                            }
                         }
-                        catch { Write-Log "$($p.Name) v$($r.Version): source folder left in place ($($r.SourceFolder)): $($_.Exception.Message)" -Level Warn }
+                        catch {
+                            Write-Log "$($p.Name) v$($r.Version): source folder left in place ($($r.SourceFolder)): $($_.Exception.Message)" -Level Warn
+                            Write-DeleteLog -Action 'Source folder' -Name $p.Name -ItemId $p.ItemId -Version $r.Version -SourceFolder $r.SourceFolder -Result "Left in place: $($_.Exception.Message)"
+                        }
                     }
                 }
             }
@@ -3946,6 +4007,7 @@ $buttonDelete.Add_Click({
                 $failed++
                 $kept = if ($skipBackup) { '' } else { " The export stays in $dest." }
                 Write-Log "$($p.Name): delete failed: $($_.Exception.Message).$kept" -IsError
+                Write-DeleteLog -Action 'Delete' -Name $p.Name -ItemId $p.ItemId -Size $p.Size -Backup $backupText -Result "Failed: $($_.Exception.Message)"
             }
         }
         Set-CleanProgress 1 $(if ($failed) { $Theme.Warn } else { $Theme.Ok })
@@ -3953,6 +4015,7 @@ $buttonDelete.Add_Click({
         Invoke-CleanAnalysis
         $color = if ($failed) { $Theme.Warn } else { $Theme.Ok }
         $where = if ($skipBackup) { 'No backup was made.' } else { "Exports: $runFolder" }
+        if ($script:DeleteLogPath) { Write-Log "Delete log: $($script:DeleteLogPath)" }
         Set-CleanStatus "Finished: $done of $($plan.Count) item(s) cleaned up, $failed failed. $where" $color -Log
     }
     catch {

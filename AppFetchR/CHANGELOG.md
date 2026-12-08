@@ -7,6 +7,8 @@ Versions below 1.0.0 were internal development builds and were not published.
 ## 2.0.0
 - New **Clean up** tab next to **Import** (tabs in the header). It shows disk usage per content item version and where each version is used (task sequence versions, boot images, step definitions), and flags Unused items, Old versions (keep newest 1/2/3) and Duplicates. DeployR's own content is protected.
 - Safe deletion: tick rows one by one, re-check against DeployR, confirmation, export of each item to a backup folder first (optional **Skip backup**), then removal of the whole item or only the ticked versions.
+- Delete log: `AppFetchR-DeleteLog.csv` in the backup folder records every export, delete and source-folder action, including skipped backups and failures.
+- `backup.json` next to each export lists the deleted versions, for a later restore.
 - Optional cleanup of the matching source folder under the application source root, only when its files match DeployR exactly (moved into the backup, or deleted permanently when the backup is skipped).
 - New settings: backup folder and number of versions to keep. The subtitle reads "Import and clean up DeployR content".
 
