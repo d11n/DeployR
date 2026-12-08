@@ -54,7 +54,14 @@
 - **Source folders** (tick **Also clean up N matching source folder(s)**, off by default): a folder inside the application source root is cleaned up only if it holds **exactly** the files DeployR has for that version (relative paths and sizes) and it's the only match. Imports from 1.5.0 on record the folder in the version description; older ones are found by searching the source root. The folder is moved into the backup run folder, or deleted permanently if you also skipped the backup.
 
 > [!CAUTION]
-> **"Unused" means "not referenced in DeployR's configuration", not "safe to delete".** Content chosen at runtime can't be seen, for example apps a script adds to a list variable (`$tsenvlist:Applications`) or content a PowerShell step requests by ID. Deleting can't be undone in DeployR; restore an export with `Import-DeployRContentItem`.
+> **"Unused" means "not referenced in DeployR's configuration", not "safe to delete".** Content chosen at runtime can't be seen, for example apps a script adds to a list variable (`$tsenvlist:Applications`) or content a PowerShell step requests by ID. Deleting can't be undone in DeployR; bring an export back with **Backups** (below).
+
+- **Restoring (Backups)**: **Backups** in the bottom row switches the grid to the backup folder (click it again to go back). It lists only versions that are in an AppFetchR export but **not** in DeployR now; a version exported several times is listed once, from the newest run. Tick what you want back and click **Restore N selected**.
+  - **Restore item**: the item is gone from DeployR. It is imported with `Import-DeployRContentItem` (only the ticked versions) and keeps its original ID and version numbers.
+  - **Add version**: the item still exists. The version is added with its backed-up settings and files, and DeployR gives it the **next free version number** (it won't be the old number again). A `restored.json` in the export folder stops it being offered twice. If the upload fails, the empty new version is removed again.
+  - Nothing in DeployR is overwritten (`-Force` is never used) or deleted. Source folders are not restored.
+  - Folder items are packed into a WIM during the restore (DISM), so run AppFetchR **as administrator**. The export needs this too.
+  - Every restore is written to `AppFetchR-DeleteLog.csv` as well.
 
 ## Requirements
 - Windows with **PowerShell 7+**

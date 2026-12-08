@@ -2592,11 +2592,11 @@ function Show-LanguagePicker {
 $buttonLang.Add_Click({ Show-LanguagePicker })
 
 # Connect / passcode
-$buttonConnect.Add_Click({ if (-not $script:Busy -and (Connect-AppFetchR) -and $script:Tab -eq 'Clean up') { Invoke-CleanAnalysis } })
+$buttonConnect.Add_Click({ if (-not $script:Busy -and (Connect-AppFetchR) -and $script:Tab -eq 'Clean up') { Invoke-CleanRefresh } })
 $textPass.Add_KeyDown({
     if ($_.KeyCode -eq 'Enter') {
         $_.SuppressKeyPress = $true
-        if (-not $script:Busy -and (Connect-AppFetchR) -and $script:Tab -eq 'Clean up') { Invoke-CleanAnalysis }
+        if (-not $script:Busy -and (Connect-AppFetchR) -and $script:Tab -eq 'Clean up') { Invoke-CleanRefresh }
     }
 })
 $textPass.Add_TextChanged({
@@ -2845,7 +2845,7 @@ function Format-UnixDate {
 function Get-SafeName {
     param([string]$Name)
     $invalid = [regex]::Escape(-join [System.IO.Path]::GetInvalidFileNameChars())
-    $n = ($Name -replace "[$invalid]", '_').Trim().TrimEnd('.')
+    $n = ($Name -replace "[$invalid]", '_' -replace '[\[\]*?]', '_').Trim().TrimEnd('.')      # no wildcard characters: DeployR's import cmdlets use -Path
     if ($n.Length -gt 60) { $n = $n.Substring(0, 60).Trim() }
     if (-not $n) { $n = 'item' }
     return $n
@@ -3242,6 +3242,9 @@ $form.Controls.Add($cleanPanel)
 
 # Summary: one bordered box, four cells with thin dividers; "could be freed" gets a faint amber tint
 $script:CleanStats = @{}
+$script:CleanMode = 'Content'          # 'Content' (analysis) or 'Backups' (restore)
+$SummaryPartsContent = @(@('Total', 'ALL CONTENT', 0.25), @('Yours', 'YOUR CONTENT', 0.21), @('Protected', 'DEPLOYR (PROTECTED)', 0.24), @('Findings', 'COULD BE FREED', 0.30))
+$SummaryPartsBackups = @(@('Runs', 'BACKUP RUNS', 0.20), @('Exports', 'EXPORTS', 0.24), @('Present', 'ALREADY IN DEPLOYR', 0.26), @('Restorable', 'RESTORABLE', 0.30))
 $summaryBox = New-Object System.Windows.Forms.Panel
 $summaryBox.Location = New-Object System.Drawing.Point(28, 490)      # sits just above the Refresh / Delete row
 $summaryBox.Size = New-Object System.Drawing.Size(1044, 34)
@@ -3253,9 +3256,11 @@ $summaryBox.Add_Paint({
     Invoke-RoundedFill -G $g -Control $s -Fill $Theme.Panel -Border $null -Radius 8
     $h = $s.Height
     $flags = [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, NoPadding, EndEllipsis'
-    $parts = @(@('Total', 'ALL CONTENT', 0.25), @('Yours', 'YOUR CONTENT', 0.21), @('Protected', 'DEPLOYR (PROTECTED)', 0.24), @('Findings', 'COULD BE FREED', 0.30))
+    $parts = $SummaryPartsContent
+    $emptyText = 'Connect to see how much space your content uses.'
+    if ($script:CleanMode -eq 'Backups') { $parts = $SummaryPartsBackups; $emptyText = 'Connect to see what the backup folder holds.' }
     if (-not $script:CleanStats.Count) {
-        [System.Windows.Forms.TextRenderer]::DrawText($g, 'Connect to see how much space your content uses.', $FontNormal,
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $emptyText, $FontNormal,
             (New-Object System.Drawing.Rectangle(14, 0, ($s.Width - 28), $h)), $Theme.Muted, $flags)
     }
     else {
@@ -3346,6 +3351,14 @@ foreach ($n in 1, 2, 3) {
     $keepX += 44
 }
 
+# Backups mode: one line instead of the filters / keep buttons
+$labelBackupsInfo = New-ThemedLabel -Text '' -X 28 -Y 0 -W 1044 -H 34 -Font $FontNormal -Color $Theme.Muted
+$labelBackupsInfo.TextAlign = 'MiddleLeft'
+$labelBackupsInfo.Anchor = $anchorTLR
+$labelBackupsInfo.AutoEllipsis = $true
+$labelBackupsInfo.Visible = $false
+$cleanPanel.Controls.Add($labelBackupsInfo)
+
 # --- Content grid (left) ---
 $gridClean = New-Object System.Windows.Forms.DataGridView
 Set-GridTheme $gridClean
@@ -3409,6 +3422,8 @@ function Get-FindingColor {
         'Duplicate' { $Theme.Warn }
         'Old version' { $Theme.Accent }
         'In use' { $Theme.Ok }
+        'Restore item' { $Theme.Accent }
+        'Add version' { $Theme.Accent }
         default { $Theme.Muted }      # Protected, Kept
     }
 }
@@ -3461,7 +3476,8 @@ $gridClean.Add_CellPainting({
         $g.DrawLine($pen, [float]($x + 5), [float]($y + 9), [float]($x + 13), [float]($y + 9)); $pen.Dispose()
     }
     elseif ($checked) {
-        $brush = New-Object System.Drawing.SolidBrush($(if ($hover) { $Theme.ErrHov } else { $Theme.Err }))
+        $tick = if ($script:CleanMode -eq 'Backups') { if ($hover) { $Theme.AccentHov } else { $Theme.Accent } } elseif ($hover) { $Theme.ErrHov } else { $Theme.Err }
+        $brush = New-Object System.Drawing.SolidBrush($tick)
         $g.FillPath($brush, $path); $brush.Dispose()
         $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 2)
         $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
@@ -3498,10 +3514,14 @@ $gridClean.Add_CellMouseLeave({
 })
 
 # --- Action bar (bottom): status + progress left, buttons right ---
-$labelCleanStatus = New-ThemedLabel -Text 'Enter the DeployR passcode and click Connect to analyse the content.' -X 28 -Y 534 -W 700 -H 34 -Font $FontNormal -Color $Theme.Muted
+$labelCleanStatus = New-ThemedLabel -Text 'Enter the DeployR passcode and click Connect to analyse the content.' -X 28 -Y 534 -W 542 -H 34 -Font $FontNormal -Color $Theme.Muted
 $labelCleanStatus.TextAlign = 'MiddleLeft'
 $labelCleanStatus.Anchor = $anchorBLR
 $labelCleanStatus.AutoEllipsis = $true
+$buttonBackups = New-ThemedButton -Text 'Backups' -X 586 -Y 534 -W 150
+$buttonBackups.Anchor = $anchorBR
+$cleanPanel.Controls.Add($buttonBackups)
+$statusTip.SetToolTip($buttonBackups, 'Show what can be restored from the backup folder (click again to go back)')
 $buttonRefresh = New-ThemedButton -Text 'Refresh' -X 744 -Y 534 -W 150
 $buttonRefresh.Anchor = $anchorBR
 $buttonRefresh.Enabled = $false
@@ -3590,7 +3610,7 @@ function Set-CleanStatus {
 
 function Show-CleanProgress {
     param([bool]$Visible)
-    $right = $buttonRefresh.Left - 16
+    $right = $buttonBackups.Left - 16
     if ($Visible) {
         $labelCleanStatus.Anchor = [System.Windows.Forms.AnchorStyles]'Bottom, Left'
         $labelCleanStatus.Width = 344
@@ -3632,6 +3652,7 @@ function Test-FilterMatch {
 }
 
 function Update-CleanSummary {
+    if ($script:CleanMode -eq 'Backups') { Update-BackupSummary; return }
     $rows = if ($script:CleanAnalysis) { @($script:CleanAnalysis.Rows) } else { @() }
     if (-not $rows.Count) {
         $script:CleanStats = @{}
@@ -3664,15 +3685,20 @@ function Update-CleanSummary {
 }
 
 function Update-CleanButtons {
-    if ($script:Busy) { $buttonDelete.Enabled = $false; $buttonRefresh.Enabled = $false; return }
-    $n = $script:CleanPicked.Count
-    $buttonDelete.Text = if ($n) { "Delete $n selected" } else { 'Delete selected' }
+    if ($script:Busy) { $buttonDelete.Enabled = $false; $buttonRefresh.Enabled = $false; $buttonBackups.Enabled = $false; return }
+    $buttonBackups.Enabled = $true
+    $set = $script:CleanPicked
+    if ($script:CleanMode -eq 'Backups') { $set = $script:BackupPicked }
+    $n = $set.Count
+    $verb = if ($script:CleanMode -eq 'Backups') { 'Restore' } else { 'Delete' }
+    $buttonDelete.Text = if ($n) { "$verb $n selected" } else { "$verb selected" }
     $buttonDelete.Enabled = ($n -gt 0)
     $buttonDelete.Invalidate()
     $buttonRefresh.Enabled = $script:Connected
 }
 
 function Update-CleanGrid {
+    if ($script:CleanMode -eq 'Backups') { Update-BackupGrid; return }
     $selectedKey = if ($gridClean.CurrentRow) { [string]$gridClean.CurrentRow.Tag } else { $null }
     $gridClean.Rows.Clear()
     $script:CleanRowByKey = @{}
@@ -3705,6 +3731,7 @@ function Update-CleanGrid {
 }
 
 function Show-CleanDetails {
+    if ($script:CleanMode -eq 'Backups') { Show-BackupDetails; return }
     $gr = $gridClean.CurrentRow
     $r = if ($gr -and $gr.Selected) { $script:CleanRowByKey[[string]$gr.Tag] } else { $null }
     if (-not $r) {
@@ -3745,6 +3772,8 @@ function Switch-CleanPick {
     $gr = $gridClean.Rows[$RowIndex]
     $r = $script:CleanRowByKey[[string]$gr.Tag]
     if (-not $r) { return }
+    $set = $script:CleanPicked
+    if ($script:CleanMode -eq 'Backups') { $set = $script:BackupPicked }
     if (-not $r.Deletable) {
         $why = switch ($r.Finding) {
             'Protected' { 'DeployR system content is protected.' }
@@ -3754,8 +3783,8 @@ function Switch-CleanPick {
         Set-CleanStatus "Can't tick $($r.Name) v$($r.Version): $why" $Theme.Warn
         return
     }
-    if ($script:CleanPicked.Contains($r.Key)) { [void]$script:CleanPicked.Remove($r.Key); $gr.Cells['Pick'].Value = $false }
-    else { [void]$script:CleanPicked.Add($r.Key); $gr.Cells['Pick'].Value = $true }
+    if ($set.Contains($r.Key)) { [void]$set.Remove($r.Key); $gr.Cells['Pick'].Value = $false }
+    else { [void]$set.Add($r.Key); $gr.Cells['Pick'].Value = $true }
     $gridClean.InvalidateCell(0, $RowIndex)
     Update-CleanButtons
 }
@@ -3811,8 +3840,467 @@ $gridClean.Add_KeyDown({
 })
 
 
+# ===========================================================================
+# Backups mode: list what the backup folder can bring back, and restore it
+# ===========================================================================
+$script:BackupCatalog = $null
+$script:BackupPicked = [System.Collections.Generic.HashSet[string]]::new()
+
+function Read-JsonFile {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    try { return (Get-Content -LiteralPath $Path -Raw -Encoding utf8 | ConvertFrom-Json) } catch { return $null }
+}
+
+function Get-BackupCatalog {
+    <#
+      Reads every AppFetchR export under <backup folder>\<yyyyMMdd-HHmmss>\<name> (<id>)\ and compares it with DeployR.
+      Export layout (Export-DeployRContentItem): <id>.json + <id>\<versionNo>\<files>.
+      Returns only versions that are NOT in DeployR now. A version exported in several runs is listed once (newest run).
+    #>
+    param([string]$Root)
+    $stats = @{ Runs = 0; Exports = 0; Size = 0L; Present = 0; NoContent = 0; Unreadable = 0 }
+    $rows = [System.Collections.Generic.List[object]]::new()
+    if (-not (Test-Path -LiteralPath $Root)) { return @{ Rows = @(); Stats = $stats } }
+
+    $live = @{}
+    foreach ($ci in @(Get-DeployRContentItem)) { $live[([string]$ci.id).ToLowerInvariant()] = $ci }
+
+    $seen = @{}
+    $runs = @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^\d{8}-\d{6}$' } | Sort-Object Name -Descending)
+    $stats.Runs = $runs.Count
+    foreach ($run in $runs) {
+        $itemDirs = @(Get-ChildItem -LiteralPath $run.FullName -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'Source folders' })
+        foreach ($dir in $itemDirs) {
+            $jsonFile = Get-ChildItem -LiteralPath $dir.FullName -File -Filter '*.json' -ErrorAction SilentlyContinue |
+                Where-Object { $_.BaseName -match '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' } | Select-Object -First 1
+            if (-not $jsonFile) { continue }
+            $ci = Read-JsonFile $jsonFile.FullName
+            if (-not $ci -or -not $ci.id) { $stats.Unreadable++; continue }
+            $stats.Exports++
+            $manifest = Read-JsonFile (Join-Path $dir.FullName 'backup.json')
+            $restored = @{}
+            foreach ($x in @(Read-JsonFile (Join-Path $dir.FullName 'restored.json'))) { if ($x) { $restored[[string]$x.Version] = $x } }
+            $id = [string]$ci.id
+            $liveItem = $live[$id.ToLowerInvariant()]
+            $liveVersions = @{}
+            if ($liveItem) { foreach ($v in @($liveItem.versions)) { $liveVersions[[string]$v.versionNo] = $true } }
+            $exportedAt = try { if ($manifest.ExportedAt) { [datetime]$manifest.ExportedAt } else { [datetime]::ParseExact($run.Name, 'yyyyMMdd-HHmmss', $null) } } catch { $null }
+            $deletedList = $null
+            if ($manifest) { $deletedList = @($manifest.DeletedVersions | ForEach-Object { [string]$_.Version }) }
+
+            foreach ($v in @($ci.versions)) {
+                $no = [string]$v.versionNo
+                $folder = Join-Path (Join-Path $dir.FullName $id) $no
+                $files = @(if (Test-Path -LiteralPath $folder) { Get-ChildItem -LiteralPath $folder -Recurse -File -ErrorAction SilentlyContinue })
+                $size = [long](($files | Measure-Object Length -Sum).Sum)
+                $stats.Size += $size
+                $key = "$($id.ToLowerInvariant())|$no"
+                if ($seen.ContainsKey($key)) { continue }
+                $seen[$key] = $true
+                if ($liveVersions.ContainsKey($no) -or $restored.ContainsKey($no)) { $stats.Present++; continue }
+                if (-not $files.Count) { $stats.NoContent++; continue }
+                $rows.Add([pscustomobject]@{
+                    Key           = "$($run.Name)|$key"
+                    Name          = [string]$ci.name
+                    Version       = [int]$v.versionNo
+                    Status        = [string]$v.status
+                    Purpose       = [string]$ci.contentItemPurpose
+                    Type          = [string]$ci.contentItemType
+                    Size          = $size
+                    FileCount     = $files.Count
+                    Finding       = $(if ($liveItem) { 'Add version' } else { 'Restore item' })
+                    Deletable     = $true            # = can be ticked
+                    ItemId        = $id
+                    ItemExists    = [bool]$liveItem
+                    Run           = $run.Name
+                    ItemFolder    = $dir.FullName
+                    JsonPath      = $jsonFile.FullName
+                    ContentFolder = $folder
+                    ExportedAt    = $exportedAt
+                    ExportedBy    = $(if ($manifest) { [string]$manifest.User } else { '' })
+                    WasDeleted    = $(if ($null -eq $deletedList) { $null } else { $deletedList -contains $no })
+                    Description   = [string]$v.description
+                    Command       = [string]$v.installationCommandLine
+                    VersionObject = $v
+                })
+            }
+        }
+    }
+    return @{ Rows = $rows.ToArray(); Stats = $stats }
+}
+
+function Update-BackupSummary {
+    $c = $script:BackupCatalog
+    if (-not $c) { $script:CleanStats = @{} }
+    else {
+        $rows = @($c.Rows)
+        $restSize = [long](($rows | Measure-Object Size -Sum).Sum)
+        $script:CleanStats = @{
+            Runs       = @{ Text = "$($c.Stats.Runs)" }
+            Exports    = @{ Text = "$($c.Stats.Exports) ($(Format-Size $c.Stats.Size))" }
+            Present    = @{ Text = "$($c.Stats.Present) version$(if ($c.Stats.Present -ne 1) { 's' })"; Color = $Theme.Muted }
+            Restorable = @{ Text = $(if ($rows.Count) { "$($rows.Count) version$(if ($rows.Count -ne 1) { 's' }) ($(Format-Size $restSize))" } else { 'nothing' })
+                            Color = $(if ($rows.Count) { $Theme.Accent } else { $Theme.Muted }) }
+        }
+    }
+    $summaryBox.Invalidate()
+}
+
+function Update-BackupGrid {
+    $selectedKey = if ($gridClean.CurrentRow) { [string]$gridClean.CurrentRow.Tag } else { $null }
+    $gridClean.Rows.Clear()
+    $script:CleanRowByKey = @{}
+    if ($script:BackupCatalog) {
+        $rows = @($script:BackupCatalog.Rows | Sort-Object Name, @{ Expression = { $_.Version }; Descending = $true })
+        foreach ($r in $rows) {
+            $script:CleanRowByKey[$r.Key] = $r
+            $i = $gridClean.Rows.Add($script:BackupPicked.Contains($r.Key), $r.Name, "v$($r.Version)", ($r.Status -replace '_', ' '),
+                $r.Purpose, (Format-Size $r.Size), $r.Finding, $r.Key)
+            $gridClean.Rows[$i].Tag = $r.Key
+        }
+        Set-GridHint $gridClean 'Nothing to restore: every exported version is in DeployR.'
+        $found = $false
+        if ($selectedKey) {
+            foreach ($gr in $gridClean.Rows) {
+                if ([string]$gr.Tag -eq $selectedKey) { $gr.Selected = $true; $gridClean.CurrentCell = $gr.Cells['Name']; $found = $true; break }
+            }
+        }
+        if (-not $found -and $gridClean.RowCount) { $gridClean.ClearSelection() }
+    }
+    else { Set-GridHint $gridClean 'Connect to list what can be restored from the backup folder.' }
+    Update-BackupSummary
+    Update-CleanButtons
+    Show-BackupDetails
+}
+
+function Show-BackupDetails {
+    $gr = $gridClean.CurrentRow
+    $r = if ($gr -and $gr.Selected) { $script:CleanRowByKey[[string]$gr.Tag] } else { $null }
+    if (-not $r) {
+        $msg = if ($script:BackupCatalog) { 'Select a row to see what a restore will do.' } else { 'Connect to list what can be restored.' }
+        Set-CleanDetails @(@{ Text = $msg; Color = $Theme.Muted })
+        return
+    }
+    $lines = [System.Collections.Generic.List[object]]::new()
+    $lines.Add(@{ Text = "$($r.Name)  -  v$($r.Version)"; Font = $FontLabel })
+    $lines.Add(@{ Text = '' })
+    if ($r.ItemExists) {
+        $lines.Add(@{ Text = "ADD VERSION:  the item is still in DeployR, so this version is added to it as a new version. DeployR gives it the next free number - it will not be v$($r.Version) again."; Color = $Theme.Accent })
+    }
+    else {
+        $lines.Add(@{ Text = 'RESTORE ITEM:  the item is not in DeployR. It is imported again with its original ID and version number(s), so existing references to it work again.'; Color = $Theme.Accent })
+    }
+    if ($r.Type -eq 'Folder') {
+        $c = if ($isAdmin) { $Theme.Muted } else { $Theme.Warn }
+        $lines.Add(@{ Text = 'Folder item: the files are packed into a WIM again during the restore, which needs AppFetchR to run as administrator.'; Color = $c })
+    }
+    $lines.Add(@{ Text = '' })
+    $lines.Add(@{ Text = "Status:  $($r.Status -replace '_', ' ')" })
+    $lines.Add(@{ Text = "Purpose:  $($r.Purpose) ($($r.Type))" })
+    $lines.Add(@{ Text = "Export:  $(Format-Size $r.Size), $($r.FileCount) file(s)" })
+    $when = if ($r.ExportedAt) { $r.ExportedAt.ToString('yyyy-MM-dd HH:mm') } else { $r.Run }
+    $who = if ($r.ExportedBy) { " by $($r.ExportedBy)" } else { '' }
+    $lines.Add(@{ Text = "Exported:  $when$who" })
+    $del = if ($null -eq $r.WasDeleted) { 'unknown (export made before backup.json existed)' } elseif ($r.WasDeleted) { 'yes' } else { 'no - it was kept then and removed from DeployR later' }
+    $lines.Add(@{ Text = "Deleted by AppFetchR:  $del" })
+    if ($r.Description) { $lines.Add(@{ Text = "Description:  $($r.Description)" }) }
+    if ($r.Command) { $lines.Add(@{ Text = "Command:  $($r.Command)" }) }
+    $lines.Add(@{ Text = "Folder:  $($r.ContentFolder)"; Color = $Theme.Muted })
+    $lines.Add(@{ Text = '' })
+    $lines.Add(@{ Text = 'Source folders are not restored. If one was moved during the delete, it is in the run''s "Source folders" folder.'; Color = $Theme.Muted })
+    Set-CleanDetails $lines.ToArray()
+}
+
+function Invoke-BackupScan {
+    $script:BackupCatalog = $null
+    $backup = Update-BackupField $textBackup.Text
+    $labelBackupsInfo.Text = "BACKUPS IN   $($textBackup.Text)     -     only versions that are not in DeployR are listed"
+    if (-not $backup.Ok) {
+        Update-BackupGrid
+        Set-GridHint $gridClean 'Set a valid backup folder in Edit setup.'
+        Set-CleanStatus "Backup folder: $($backup.Message)" $Theme.Warn
+        return
+    }
+    if (-not $script:Connected) {
+        Update-BackupGrid
+        Set-CleanStatus 'Enter the DeployR passcode and click Connect to list what can be restored.'
+        return
+    }
+    Set-CleanStatus 'Reading the backup folder and comparing it with DeployR...' $Theme.Accent
+    $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        $c = Get-BackupCatalog -Root $backup.Path
+        $script:BackupCatalog = $c
+        $valid = @{}
+        foreach ($r in $c.Rows) { $valid[$r.Key] = $true }
+        foreach ($k in @($script:BackupPicked)) { if (-not $valid.ContainsKey($k)) { [void]$script:BackupPicked.Remove($k) } }
+        Update-BackupGrid
+        $notes = @()
+        if ($c.Stats.NoContent) { $notes += "$($c.Stats.NoContent) without content skipped" }
+        if ($c.Stats.Unreadable) { $notes += "$($c.Stats.Unreadable) unreadable export(s) skipped" }
+        $noteText = if ($notes.Count) { " ($($notes -join ', '))" } else { '' }
+        if (-not $c.Stats.Exports) { Set-CleanStatus "No AppFetchR exports found in $($backup.Path)." $Theme.Muted }
+        elseif ($c.Rows.Count) { Set-CleanStatus "$($c.Rows.Count) version(s) can be restored$noteText. Tick the ones you want back." $Theme.Accent }
+        else { Set-CleanStatus "Nothing to restore: every exported version is in DeployR$noteText." $Theme.Ok }
+    }
+    catch {
+        $script:BackupCatalog = $null
+        $script:BackupPicked.Clear()
+        Update-BackupGrid
+        Set-CleanStatus "Reading the backups failed: $($_.Exception.Message)" $Theme.Err -Log
+    }
+    finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
+}
+
+function Invoke-CleanRefresh {
+    if ($script:CleanMode -eq 'Backups') { Invoke-BackupScan } else { Invoke-CleanAnalysis }
+}
+
+function Set-CleanMode {
+    param([string]$Mode)
+    if ($script:Busy -or $Mode -eq $script:CleanMode) { return }
+    $script:CleanMode = $Mode
+    $backups = ($Mode -eq 'Backups')
+    $buttonBackups.Tag.Selected = $backups
+    $buttonBackups.Invalidate()
+    foreach ($c in @($filterButtons + $keepButtons + @($labelKeep))) { $c.Visible = -not $backups }
+    $labelBackupsInfo.Visible = $backups
+    $buttonDelete.Tag.Danger = -not $backups
+    $buttonDelete.Tag.Primary = $backups
+    $buttonDelete.Invalidate()
+    $script:CleanStats = @{}
+    $gridClean.Rows.Clear()
+    Update-CleanGrid
+    if ($script:Connected) { Invoke-CleanRefresh }
+    elseif ($backups) { Invoke-BackupScan }
+    else { Set-CleanStatus 'Enter the DeployR passcode and click Connect to analyse the content.' }
+}
+
+function Add-RestoreRecord {
+    # restored.json in the export folder: versions added back under a new number are not offered again
+    param([string]$Folder, [string]$Version, [string]$RestoredAs)
+    $path = Join-Path $Folder 'restored.json'
+    $list = @(Read-JsonFile $path | Where-Object { $_ })
+    $list += [pscustomobject][ordered]@{ Version = $Version; RestoredAs = $RestoredAs; Time = (Get-Date).ToString('o'); User = "$env:USERDOMAIN\$env:USERNAME" }
+    ConvertTo-Json -InputObject @($list) -Depth 5 | Set-Content -LiteralPath $path -Encoding utf8
+}
+
+function Get-LiveContentItem {
+    # $null when DeployR has no item with this ID (or can't be asked - the import then fails safely, it never overwrites)
+    param([string]$Id)
+    try {
+        $item = @(Get-DeployRContentItem -Id $Id -ErrorAction Stop) | Where-Object { [string]$_.id -eq $Id } | Select-Object -First 1
+        return $item
+    }
+    catch { return $null }
+}
+
+function Restore-BackupItem {
+    <# Item is not in DeployR: Import-DeployRContentItem with only the ticked versions (same ID and version numbers). #>
+    param([object[]]$Rows)
+    $first = $Rows[0]
+    $wanted = @($Rows | ForEach-Object { [string]$_.Version })
+    $ci = Read-JsonFile $first.JsonPath
+    if (-not $ci) { throw "can't read $($first.JsonPath)" }
+    $allVersions = @($ci.versions | ForEach-Object { [string]$_.versionNo })
+    $folder = $first.ItemFolder
+    $renamed = $null
+    # DeployR's import uses -Path, which treats [ ] * ? as wildcards: work from a plain folder name if needed
+    if ($folder -match '[\[\]\*\?]') {
+        $plain = Join-Path (Split-Path $folder -Parent) "restore-$($first.ItemId)"
+        Rename-Item -LiteralPath $folder -NewName (Split-Path $plain -Leaf)
+        $renamed = $folder; $folder = $plain
+    }
+    $tmp = $null
+    try {
+        $source = Join-Path $folder (Split-Path $first.JsonPath -Leaf)
+        if (@($allVersions | Where-Object { $wanted -notcontains $_ }).Count) {
+            # Only some versions: a copy of the metadata next to the original, with just those versions
+            $ci.versions = @($ci.versions | Where-Object { $wanted -contains [string]$_.versionNo })
+            $tmp = Join-Path $folder "appfetchr-restore-$($first.ItemId).json"
+            $ci | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8
+            $source = $tmp
+        }
+        $null = Import-DeployRContentItem -SourceFile $source        # no -Force: never overwrites an existing item
+    }
+    finally {
+        if ($tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+        if ($renamed) { Rename-Item -LiteralPath $folder -NewName (Split-Path $renamed -Leaf) -ErrorAction SilentlyContinue }
+    }
+    $after = Get-LiveContentItem $first.ItemId
+    if (-not $after) { throw 'the import finished, but DeployR does not list the item' }
+    $missing = @($wanted | Where-Object { @($after.versions | ForEach-Object { [string]$_.versionNo }) -notcontains $_ })
+    if ($missing.Count) { throw "the item is back, but version(s) $($missing -join ', ') are missing" }
+}
+
+function Restore-BackupVersion {
+    <# Item still in DeployR: add a new version with the backed-up settings, then upload the backed-up files. Returns the new number. #>
+    param($Row)
+    $v = $Row.VersionObject
+    $body = [ordered]@{
+        contentItemId                = $Row.ItemId
+        status                       = $v.status
+        description                  = $v.description
+        externalURL                  = $v.externalURL
+        installationCommandLine      = $v.installationCommandLine
+        installationWorkingDirectory = $v.installationWorkingDirectory
+        installationSuccessCodes     = $v.installationSuccessCodes
+        installationDependencies     = $v.installationDependencies
+        driverManufacturer           = $v.driverManufacturer
+        driverModel                  = $v.driverModel
+        tags                         = @($v.tags)
+    } | ConvertTo-Json -Depth 20
+    $new = Add-DeployRContentItemVersion -ContentId $Row.ItemId -VersionDefinition $body
+    $newNo = [string]$new.versionNo
+    if (-not $newNo) { throw 'DeployR did not return the number of the new version' }
+    $folder = $Row.ContentFolder
+    $staged = $null
+    try {
+        if ($folder -match '[\[\]\*\?]') {
+            # Update-DeployRContentItemContent uses -Path: upload from a copy with a plain name
+            $staged = Join-Path ([System.IO.Path]::GetTempPath()) "AppFetchR-restore-$($Row.ItemId)-$($Row.Version)"
+            if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Recurse -Force }
+            Copy-Item -LiteralPath $folder -Destination $staged -Recurse
+            $folder = $staged
+        }
+        $null = Update-DeployRContentItemContent -ContentId $Row.ItemId -ContentVersion $newNo -SourceFolder $folder
+    }
+    catch {
+        $err = $_.Exception.Message
+        # Don't leave an empty version behind: remove the one just created (looked up from DeployR, as the delete does)
+        try {
+            $empty = @((Get-LiveContentItem $Row.ItemId).versions) | Where-Object { [string]$_.versionNo -eq $newNo } | Select-Object -First 1
+            if ($empty) { $null = Remove-DeployRMetadata -Type ContentItemVersion -Object $empty }
+        }
+        catch { $err += " (the empty version v$newNo could not be removed - delete it in DeployR)" }
+        throw "upload failed: $err"
+    }
+    finally { if ($staged) { Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue } }
+    return $newNo
+}
+
+function Invoke-BackupRestore {
+    if ($script:Busy -or $script:BackupPicked.Count -eq 0) { return }
+    $backup = Update-BackupField $textBackup.Text
+    if (-not $backup.Ok) {
+        Set-SetupMode $true
+        [void](Show-AppFetchRDialog -Title 'Backup folder' -Kind Warning -Message "Set a valid backup folder first.`r`n`r`n$($backup.Message)")
+        $textBackup.Focus(); return
+    }
+    if (-not $script:Connected -and -not (Connect-AppFetchR)) { return }
+    $need = 'Import-DeployRContentItem', 'Add-DeployRContentItemVersion', 'Update-DeployRContentItemContent', 'Remove-DeployRMetadata'
+    $missing = @($need | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) })
+    if ($missing.Count) {
+        [void](Show-AppFetchRDialog -Title 'Restore not available' -Kind Error -Message "This DeployR.Utility module has no $($missing -join ', ').")
+        return
+    }
+    $picked = @($script:BackupPicked | ForEach-Object { $script:CleanRowByKey[$_] } | Where-Object { $_ })
+    if (-not $picked.Count) { return }
+    if (-not $isAdmin -and @($picked | Where-Object { $_.Type -eq 'Folder' }).Count) {
+        [void](Show-AppFetchRDialog -Title 'Administrator rights needed' -Kind Warning -Message (
+            "Folder items are packed into a WIM (DISM) during the restore, and that needs administrator rights.`r`n`r`n" +
+            "Start AppFetchR as administrator, or untick the folder items:`r`n" +
+            (($picked | Where-Object { $_.Type -eq 'Folder' } | ForEach-Object { "  -  $($_.Name) v$($_.Version)" }) -join "`r`n")))
+        return
+    }
+
+    $groups = @($picked | Group-Object { "$($_.ItemFolder)|$($_.ItemId)" })
+    $lines = @(foreach ($g in ($groups | Select-Object -First 10)) {
+        $r0 = $g.Group[0]
+        $vers = ($g.Group | Sort-Object Version | ForEach-Object { "v$($_.Version)" }) -join ', '
+        if ($r0.ItemExists) { "  -  $($r0.Name)  ($vers, added as new version$(if ($g.Count -gt 1) { 's' }))" }
+        else { "  -  $($r0.Name)  (whole item with $vers, original ID)" }
+    })
+    if ($groups.Count -gt 10) { $lines += "  ...and $($groups.Count - 10) more (see the grid)" }
+    $total = [long](($picked | Measure-Object Size -Sum).Sum)
+    $answer = Show-AppFetchRDialog -Title "Restore $($picked.Count) version(s) to DeployR?" -Kind Question -Buttons YesNo -YesText 'Restore' -NoText 'Cancel' -Message (
+        ($lines -join "`r`n") + "`r`n`r`nUpload: $(Format-Size $total).`r`n`r`n" +
+        "Nothing in DeployR is overwritten or deleted. Items that are gone come back with their original ID and version numbers. " +
+        "Versions of items that still exist are added as new versions with the next free number.`r`n" +
+        "Source folders are not restored.")
+    if ($answer -ne 'Yes') { Set-CleanStatus 'Cancelled. Nothing was restored.' $Theme.Muted; return }
+
+    $script:Busy = $true
+    $controls = @($buttonConnect, $buttonSetup, $buttonRefresh, $buttonDelete, $buttonBackups, $backupBar) + $tabButtons
+    foreach ($ctl in $controls) { $ctl.Enabled = $false }
+    $script:DeleteLogPath = $null
+    try {
+        New-Item -ItemType Directory -Path $backup.Path -Force | Out-Null
+        $script:DeleteLogPath = Join-Path $backup.Path 'AppFetchR-DeleteLog.csv'
+    }
+    catch { Write-Log "Log not available: $($_.Exception.Message)" -Level Warn }
+    Show-CleanProgress $true
+    Set-CleanProgress 0 $Theme.Accent
+    $ok = 0; $failed = 0; $n = 0
+    try {
+        foreach ($g in $groups) {
+            $n++
+            Set-CleanProgress (($n - 1) / $groups.Count)
+            $rows = @($g.Group | Sort-Object Version)
+            $r0 = $rows[0]
+            # Check again right before: the item may have been created or removed since the list was read
+            $exists = [bool](Get-LiveContentItem $r0.ItemId)
+            if (-not $exists) {
+                Set-CleanStatus "[$n/$($groups.Count)] Importing $($r0.Name)..." $Theme.Accent
+                try {
+                    Restore-BackupItem -Rows $rows
+                    foreach ($r in $rows) {
+                        Write-Log "$($r.Name): v$($r.Version) restored (original ID $($r.ItemId))." -Level Success
+                        Write-DeleteLog -Action 'Restore item' -Name $r.Name -ItemId $r.ItemId -Version $r.Version -Size $r.Size -Backup $r.ItemFolder -Result 'OK'
+                        $ok++
+                    }
+                }
+                catch {
+                    $failed += $rows.Count
+                    Write-Log "$($r0.Name): restore failed: $($_.Exception.Message)" -IsError
+                    Write-DeleteLog -Action 'Restore item' -Name $r0.Name -ItemId $r0.ItemId -Version (($rows | ForEach-Object { $_.Version }) -join ', ') -Backup $r0.ItemFolder -Result "Failed: $($_.Exception.Message)"
+                }
+            }
+            else {
+                foreach ($r in $rows) {
+                    Set-CleanStatus "[$n/$($groups.Count)] Adding $($r.Name) v$($r.Version) back..." $Theme.Accent
+                    try {
+                        $newNo = Restore-BackupVersion -Row $r
+                        try { Add-RestoreRecord -Folder $r.ItemFolder -Version $r.Version -RestoredAs $newNo }
+                        catch { Write-Log "$($r.Name): restored, but restored.json could not be written, so it may be offered again: $($_.Exception.Message)" -Level Warn }
+                        Write-Log "$($r.Name): v$($r.Version) restored as v$newNo." -Level Success
+                        Write-DeleteLog -Action 'Restore version' -Name $r.Name -ItemId $r.ItemId -Version $r.Version -Size $r.Size -Backup $r.ItemFolder -Result "OK, restored as v$newNo"
+                        $ok++
+                    }
+                    catch {
+                        $failed++
+                        Write-Log "$($r.Name) v$($r.Version): restore failed: $($_.Exception.Message)" -IsError
+                        Write-DeleteLog -Action 'Restore version' -Name $r.Name -ItemId $r.ItemId -Version $r.Version -Backup $r.ItemFolder -Result "Failed: $($_.Exception.Message)"
+                    }
+                }
+            }
+        }
+        Set-CleanProgress 1 $(if ($failed) { $Theme.Warn } else { $Theme.Ok })
+        $script:BackupPicked.Clear()
+        Invoke-BackupScan
+        if ($script:DeleteLogPath) { Write-Log "Log: $($script:DeleteLogPath)" }
+        $color = if ($failed) { $Theme.Warn } else { $Theme.Ok }
+        Set-CleanStatus "Finished: $ok version(s) restored, $failed failed." $color -Log
+    }
+    catch {
+        Set-CleanStatus "Stopped with an error - check the activity log: $($_.Exception.Message)" $Theme.Err -Log
+    }
+    finally {
+        $script:Busy = $false
+        foreach ($ctl in $controls) { $ctl.Enabled = $true }
+        Update-CleanButtons
+    }
+}
+
+$buttonBackups.Add_Click({ if ($script:CleanMode -eq 'Backups') { Set-CleanMode 'Content' } else { Set-CleanMode 'Backups' } })
+$buttonRefresh.Add_Click({ if (-not $script:Busy) { Invoke-CleanRefresh } })
+
+
 # --- Delete: re-check, confirm, export each item, then delete ---
 $buttonDelete.Add_Click({
+    if ($script:CleanMode -eq 'Backups') { Invoke-BackupRestore; return }
     if ($script:Busy -or $script:CleanPicked.Count -eq 0) { return }
     $backup = Update-BackupField $textBackup.Text
     if (-not $backup.Ok) {
@@ -3825,7 +4313,7 @@ $buttonDelete.Add_Click({
     $script:CleanRoots = @(if ($script:ValidRoot) { $script:ValidRoot })
 
     $script:Busy = $true
-    $controls = @($buttonConnect, $buttonSetup, $buttonRefresh, $buttonDelete, $backupBar) + $keepButtons + $filterButtons + $tabButtons
+    $controls = @($buttonConnect, $buttonSetup, $buttonRefresh, $buttonDelete, $buttonBackups, $backupBar) + $keepButtons + $filterButtons + $tabButtons
     foreach ($ctl in $controls) { $ctl.Enabled = $false }
     try {
         # 1. Validate: read DeployR again and keep only ticks that still qualify
@@ -4063,7 +4551,7 @@ function Set-Tab {
         foreach ($c in $importControls) { $script:ImportVisible[$c] = $c.Visible; $c.Visible = $false }
         $cleanPanel.Visible = $true
         $cleanPanel.BringToFront()
-        if ($script:Connected) { Invoke-CleanAnalysis }
+        if ($script:Connected) { Invoke-CleanRefresh }
         else { Set-CleanStatus 'Enter the DeployR passcode and click Connect to analyse the content.' }
     }
 }
